@@ -51,7 +51,7 @@ export function pintarAire(): void {
   for (const id of ["#btn-pausa", "#btn-saltar", "#btn-stop"]) $<HTMLButtonElement>(id).disabled = !estado.alAire;
 }
 
-const ORIGEN: Record<FuenteItem, string> = { rotacion: "Rotación", operador: "Cabina", peticion: "Petición", anuncio: "Pauta" };
+const ORIGEN: Record<FuenteItem, string> = { rotacion: "Rotación", operador: "Cabina", peticion: "Petición", anuncio: "Pauta", evento: "Evento" };
 const origenDe = (c: ItemCola) => (c.fuente === "peticion" && c.pedidaPor ? `Petición de ${c.pedidaPor}` : ORIGEN[c.fuente ?? "rotacion"]);
 const nombreCorto = (c: ItemCola | null | undefined) => (c ? `${c.titulo}${c.artista ? ` — ${c.artista}` : ""}` : "—");
 
@@ -144,7 +144,7 @@ export function pintarLista(): void {
   horasEstimadas = [];
   let n = 0;
   const fila = (c: ItemCola, clase: string, hora: HTMLTableCellElement, acciones: HTMLElement[] = []) => {
-    const d = duracion(c.url);
+    const d = c.duracion ?? duracion(c.url);
     // Solo se marca el origen cuando no es rotación normal (petición, puesta en cabina o anuncio).
     const origen = c.fuente && c.fuente !== "rotacion" ? h("span", { class: `etiqueta-origen ${c.fuente}`, title: origenDe(c) }, ORIGEN[c.fuente]) : null;
     return h("tr", { class: `${clase} fuente-${c.fuente ?? "rotacion"}`, title: origenDe(c) },
@@ -197,7 +197,7 @@ export function actualizarHoras(): void {
   for (const { celda, uid } of horasEstimadas) {
     const c = estado.emision.cola.find((x) => x.uid === uid);
     celda.textContent = conocida ? horaDe(new Date(t)) : "—";
-    const d = c ? duracion(c.url) : undefined;
+    const d = c ? (c.duracion ?? duracion(c.url)) : undefined;
     if (d === undefined) conocida = false;
     else t += d * 1000;
   }
@@ -227,6 +227,25 @@ export function pintarClima(c: ClimaActual | null): void {
   caja.title = `${c.lugar}${c.descripcion ? ` · ${c.descripcion}` : ""} · actualizado a las ${hora}`;
 }
 
+// ---------------------------------------------------------------- Próximo evento (barra de estado)
+
+/** "Próximo evento: Himno Nacional en 1:23:45" (o la hora y el día si falta más de un día). */
+export function pintarProximoEvento(): void {
+  const p = estado.proximoEvento;
+  const el = $("#proximo-evento");
+  if (!p) {
+    el.textContent = "";
+    return;
+  }
+  const falta = Math.max(0, Math.round((Date.parse(p.cuando) - Date.now()) / 1000));
+  const cuando =
+    falta < 86_400
+      ? `en ${Math.floor(falta / 3600)}:${String(Math.floor((falta % 3600) / 60)).padStart(2, "0")}:${String(falta % 60).padStart(2, "0")}`
+      : new Date(p.cuando).toLocaleString("es-MX", { timeZone: estado.zona, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  el.textContent = `⏰ ${p.nombre} ${cuando}`;
+  el.classList.toggle("pronto", falta < 300);
+}
+
 // ---------------------------------------------------------------- Reloj
 
 export function iniciarReloj(): void {
@@ -236,6 +255,7 @@ export function iniciarReloj(): void {
     $("#reloj-dia").textContent = ahora.toLocaleDateString("es-MX", { timeZone: estado.zona, weekday: "long" });
     $("#reloj-fecha").textContent = ahora.toLocaleDateString("es-MX", { timeZone: estado.zona, day: "numeric", month: "long", year: "numeric" });
     actualizarHoras();
+    pintarProximoEvento();
   };
   pintar();
   setInterval(pintar, 1000);

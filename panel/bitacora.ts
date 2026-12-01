@@ -7,13 +7,14 @@ let dia: DiaBitacora | null = null;
 /** Fecha de hoy según el servidor (zona de la estación). */
 let hoy = "";
 
-const ICONO: Record<TipoBitacora, string> = { cancion: "🎵", anuncio: "📢", locutor: "🎙️" };
-const NOMBRE: Record<TipoBitacora, string> = { cancion: "Canción", anuncio: "Anuncio", locutor: "Locutor" };
-const FUENTE: Record<FuenteItem, string> = { rotacion: "Rotación", operador: "Puesta en cabina", peticion: "Petición", anuncio: "Pauta" };
+const ICONO: Record<TipoBitacora, string> = { cancion: "🎵", anuncio: "📢", locutor: "🎙️", evento: "⏰" };
+const NOMBRE: Record<TipoBitacora, string> = { cancion: "Canción", anuncio: "Anuncio", locutor: "Locutor", evento: "Evento" };
+const FUENTE: Record<FuenteItem, string> = { rotacion: "Rotación", operador: "Puesta en cabina", peticion: "Petición", anuncio: "Pauta", evento: "Evento programado" };
 
 function detalle(e: EntradaBitacora): string {
   if (e.tipo === "locutor") return e.programa ?? "";
   if (e.tipo === "anuncio") return "Pauta comercial";
+  if (e.tipo === "evento") return e.texto ? `Locución: ${e.texto}` : "Evento programado";
   const partes = [e.fuente === "peticion" && e.pedidaPor ? `Pedida por ${e.pedidaPor}` : e.fuente ? FUENTE[e.fuente] : "", e.programa ?? ""];
   return partes.filter(Boolean).join(" · ");
 }
@@ -24,7 +25,7 @@ function pintar(): void {
   const q = normalizar($<HTMLInputElement>("#bit-buscar").value.trim());
   const cuenta = (t: TipoBitacora) => dia!.entradas.filter((e) => e.tipo === t).length;
   $("#bit-resumen").textContent = dia.entradas.length
-    ? `${cuenta("cancion")} canciones · ${cuenta("anuncio")} anuncios · ${cuenta("locutor")} intervenciones del locutor`
+    ? `${cuenta("cancion")} canciones · ${cuenta("anuncio")} anuncios · ${cuenta("evento")} eventos · ${cuenta("locutor")} intervenciones del locutor`
     : "";
   $<HTMLAnchorElement>("#bit-csv").href = `/api/bitacora.csv?fecha=${dia.fecha}`;
 

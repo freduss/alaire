@@ -16,7 +16,10 @@ import type {
   TipoCarpeta,
   EditorProgramacion,
   EstadoEditable,
+  EstadoAgenda,
   EstadoPauta,
+  Evento,
+  RespuestaAgenda,
   AjustesPauta,
   Campana,
   EstadoServidor,
@@ -66,6 +69,11 @@ export const api = {
   /** Responde también con { error } (400) para mostrar por qué no se pudo abrir la carpeta. */
   explorar: async (ruta?: string): Promise<ContenidoCarpeta | { error: string }> =>
     (await fetch(`/api/explorar${ruta ? `?ruta=${encodeURIComponent(ruta)}` : ""}`)).json(),
+
+  agenda: () => pedir<EstadoAgenda>("/api/agenda"),
+  guardarEvento: (e: Evento) => pedir<RespuestaAgenda>("/api/agenda/evento", e),
+  borrarEvento: (id: string) => pedir<RespuestaAgenda>("/api/agenda/evento/borrar", { id }),
+  probarEvento: (id: string) => pedir<ResultadoPrueba>("/api/agenda/evento/probar", { id }),
 
   bitacora: (fecha?: string) => pedir<DiaBitacora>(`/api/bitacora${fecha ? `?fecha=${encodeURIComponent(fecha)}` : ""}`),
   pauta: () => pedir<EstadoPauta>("/api/pauta"),

@@ -87,7 +87,7 @@ button.sec { background: var(--sec); color: var(--texto); }
 button.mini { padding: 3px 9px; font-size: 12px; border-radius: 6px; }
 button.peligro { background: var(--error-fondo); color: var(--error-texto); }
 
-input:not([type=checkbox]):not([type=range]), select, textarea {
+input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea {
   width: 100%;
   background: var(--campo);
   border: 1px solid var(--borde);
@@ -412,7 +412,7 @@ a.boton.sec, .bitacora a.boton { background: var(--sec); color: var(--texto); }
 .prog-titulo p.pendiente { color: var(--amarillo); }
 #prog-avisos { max-height: 132px; overflow: auto; }
 /* Más específico que la regla general de inputs (width: 100%) para que la barra quede en una sola línea. */
-.prog-barra input:not([type=checkbox]):not([type=range]), .prog-barra select { width: auto; margin-top: 0; }
+.prog-barra input:not([type=checkbox]):not([type=radio]):not([type=range]), .prog-barra select { width: auto; margin-top: 0; }
 .prog-barra #bit-buscar { width: 220px; }
 
 .prog-rejilla { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; align-items: start; }
@@ -553,3 +553,11 @@ dialog::backdrop { background: rgb(0 0 0 / .55); overflow: hidden; overscroll-be
 .config-estado.mal { color: var(--error-texto); }
 .config-nota { font-size: 12px; margin: 8px 0 0; }
 .config-nota code { font-family: ui-monospace, Consolas, monospace; color: var(--texto); }
+
+/* ================================================================ Eventos programados */
+.nota-eventos { margin: -4px 0 8px; font-size: 12px; }
+.hora-evento { font-size: 15px; font-weight: 700; text-align: left !important; }
+select.ev-archivo { block-size: auto; font-size: 13px; font-family: ui-monospace, Consolas, monospace; }
+.proximo-evento { font-weight: 600; }
+.proximo-evento.pronto { color: var(--acento); }
+.tabla-emision .etiqueta-origen.evento, .tabla-emision tr.fuente-evento:not(.al-aire) td.t { color: var(--info-texto); }

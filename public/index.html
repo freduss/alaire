@@ -25,6 +25,7 @@
       <button data-vista="cabina" class="activa">Cabina</button>
       <button data-vista="programacion">Programación</button>
       <button data-vista="pauta">Pauta</button>
+      <button data-vista="eventos">Eventos</button>
       <button data-vista="bitacora">Bitácora</button>
     </nav>
     <div class="chips" id="chips"></div>
@@ -199,6 +200,7 @@
     <footer class="estado-barra">
       <span>Programa: <strong id="programa-actual">Rotación general</strong></span>
       <span id="programa-siguiente" class="tenue"></span>
+      <span id="proximo-evento" class="proximo-evento"></span>
       <span class="estado-locutor">Locutor: <span id="locutor-estado" class="locutor-estado">En silencio</span></span>
       <span id="ultimo-guion" class="guion tenue" title="">—</span>
     </footer>
@@ -358,6 +360,83 @@
     <datalist id="lista-clientes"></datalist>
   </main>
 
+  <!-- Eventos programados: Himno Nacional, enlaces, cortinas y avisos a hora fija -->
+  <main class="pauta" id="vista-eventos" hidden>
+    <div class="prog-barra">
+      <div class="prog-titulo">
+        <h2>Eventos programados</h2>
+        <p id="agenda-estado" class="tenue"></p>
+      </div>
+      <button id="ev-himno" class="sec">+ Himno Nacional</button>
+      <button id="ev-hora-nacional" class="sec">+ La Hora Nacional</button>
+      <button id="ev-nuevo">+ Nuevo evento</button>
+    </div>
+    <ul id="agenda-avisos" class="avisos"></ul>
+
+    <div class="prog-rejilla">
+      <article class="tarjeta">
+        <h3>Eventos</h3>
+        <p class="tenue nota-eventos">Solo suenan si la estación está al aire. Antes de un evento el locutor no habla y las tandas comerciales esperan.</p>
+        <div class="tabla-env">
+          <table class="tabla" id="agenda-tabla"></table>
+        </div>
+      </article>
+
+      <article class="tarjeta" id="evento-editor" hidden>
+        <h3 id="evento-titulo">Evento</h3>
+        <ul id="evento-errores" class="avisos errores"></ul>
+        <label>Nombre <input id="ev-nombre" maxlength="80" placeholder="Ej. Himno Nacional, Noticiero, Aviso de la presidencia"></label>
+        <label>Qué hace
+          <select id="ev-tipo">
+            <option value="archivo">Pone un archivo de audio</option>
+            <option value="enlace">Se enlaza con una señal de internet</option>
+            <option value="locucion">El locutor lee un texto</option>
+          </select>
+        </label>
+
+        <div id="ev-campos-archivo">
+          <div class="dos">
+            <label>De
+              <select id="ev-biblioteca">
+                <option value="jingles">Cortinillas</option>
+                <option value="musica">Fonoteca</option>
+              </select>
+            </label>
+            <label>Buscar <input id="ev-buscar" type="search" placeholder="himno…"></label>
+          </div>
+          <label>Archivo <select id="ev-archivo" size="6" class="ev-archivo"></select></label>
+          <small id="ev-archivo-vacio" class="tenue"></small>
+        </div>
+
+        <div id="ev-campos-enlace" hidden>
+          <label>Dirección de la señal <input id="ev-url" type="url" maxlength="500" placeholder="https://… (la transmisión en vivo que se va a enlazar)" spellcheck="false"></label>
+          <label>Duración en minutos <input id="ev-duracion" type="number" min="1" max="240" step="1"> <small>Al terminar, regresa a la música.</small></label>
+        </div>
+
+        <div id="ev-campos-locucion" hidden>
+          <label>Lo que dice el locutor <textarea id="ev-texto" rows="3" maxlength="1000"></textarea></label>
+        </div>
+
+        <div class="campo">Días
+          <div id="ev-dias" class="dias"></div>
+        </div>
+        <label>Hora <input id="ev-hora" type="time"></label>
+        <div class="campo">Cómo entra
+          <label class="check"><input type="radio" name="ev-modo" value="inmediato"> A la hora exacta (baja lo que esté sonando)</label>
+          <label class="check"><input type="radio" name="ev-modo" value="espera"> Al terminar la canción que esté sonando</label>
+        </div>
+        <label class="check"><input id="ev-activo" type="checkbox"> Evento activo</label>
+        <div class="fila">
+          <button id="ev-guardar">Guardar</button>
+          <button id="ev-probar" class="sec" title="Lo pone al aire ahora mismo (la estación debe estar al aire)">Probar ahora</button>
+          <button id="ev-cancelar" class="sec">Cancelar</button>
+          <button id="ev-borrar" class="peligro">Borrar</button>
+        </div>
+        <p id="evento-aviso" class="config-estado" role="status"></p>
+      </article>
+    </div>
+  </main>
+
   <!-- Bitácora: todo lo que salió al aire -->
   <main class="bitacora" id="vista-bitacora" hidden>
     <div class="prog-barra">
@@ -371,6 +450,7 @@
         <option value="cancion">Canciones</option>
         <option value="anuncio">Anuncios</option>
         <option value="locutor">Locutor</option>
+        <option value="evento">Eventos</option>
       </select>
       <input id="bit-buscar" type="search" placeholder="Buscar…">
       <button id="bit-recargar" class="sec" title="Volver a leer">↻</button>

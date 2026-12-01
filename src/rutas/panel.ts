@@ -20,7 +20,7 @@ type Cuerpo = Record<string, unknown>;
 
 const texto = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
 const esTipo = (v: unknown): v is TipoIntervencion => v === "apertura" || v === "transicion" || v === "mensaje";
-const NOMBRE_FUENTE: Record<FuenteItem, string> = { rotacion: "Rotación", operador: "Cabina", peticion: "Petición", anuncio: "Pauta" };
+const NOMBRE_FUENTE: Record<FuenteItem, string> = { rotacion: "Rotación", operador: "Cabina", peticion: "Petición", anuncio: "Pauta", evento: "Evento programado" };
 
 /** Sirve los archivos de una fonoteca; si se cambia su carpeta desde el panel, sirve la nueva. */
 function servirCarpeta(biblioteca: Biblioteca): express.RequestHandler {
@@ -168,6 +168,22 @@ export function crearPanel(cabina: Cabina): Express {
       entradas.map((e) => [fecha, e.hora, NOMBRE_TIPO[e.tipo], e.titulo, e.artista, e.programa ?? "", e.fuente ? NOMBRE_FUENTE[e.fuente] : "", e.pedidaPor ?? "", e.archivo ?? "", e.texto ?? ""]),
     );
     descargar(res, `bitacora-${fecha}.csv`, csv);
+  });
+
+  // ---------------------------------------------------------------- Eventos programados
+
+  app.get("/api/agenda", (_req, res) => {
+    res.json(cabina.estadoAgenda());
+  });
+  // Crea (sin id) o reemplaza un evento. Con errores responde 200 y ok: false para que el panel los muestre.
+  app.post("/api/agenda/evento", (req, res) => {
+    res.json(cabina.guardarEvento(cuerpo(req)));
+  });
+  app.post("/api/agenda/evento/borrar", (req, res) => {
+    res.json(cabina.borrarEvento(cuerpo(req).id));
+  });
+  app.post("/api/agenda/evento/probar", (req, res) => {
+    res.json(cabina.probarEvento(cuerpo(req).id));
   });
 
   // ---------------------------------------------------------------- Pauta comercial

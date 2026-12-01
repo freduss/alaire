@@ -178,14 +178,30 @@ programados se calculan con la configuración actual de la campaña.
 
 Las campañas se guardan en `data/pauta.json` (no se sube al repositorio: tiene datos de tus clientes).
 
-## 6. Clima
+## 6. Eventos programados
+
+En el apartado **Eventos** pones lo que tiene que salir a una hora fija, gane a lo que esté sonando o no:
+
+- **Archivo:** un audio de tus cortinillas o de la fonoteca (el Himno Nacional al abrir y cerrar la transmisión,
+  la cortina del noticiero…).
+- **Enlace:** una señal de internet durante cierto tiempo, y al terminar regresa a la música (por ejemplo, La Hora
+  Nacional los domingos a las 22:00 durante 60 minutos; pon la dirección de la transmisión que vas a enlazar).
+- **Locución:** el locutor lee un texto (avisos a la comunidad).
+
+Cada evento lleva días y hora, y entra **a la hora exacta** (baja lo que suena con un fundido) o **al terminar la
+canción**. Solo suenan si la estación está al aire; antes de un evento el locutor no habla y las tandas comerciales
+esperan. Los botones **+ Himno Nacional** y **+ La Hora Nacional** llenan el formulario por ti, y **Probar ahora**
+lo pone al aire en ese momento. En la barra de estado de la cabina se ve el próximo evento con su cuenta regresiva,
+y todo queda en la bitácora. Se guardan en `data/agenda.json`.
+
+## 7. Clima
 
 Con la ciudad de la estación (**⚙ Configuración → Estación → Ciudad para el clima**, o `CIUDAD_CLIMA` en `.env`), el
 panel muestra junto al reloj la temperatura, la humedad y el viento, y el locutor dice "hora y temperatura" al
 empezar cada hora. Los datos son de [Open-Meteo](https://open-meteo.com) (gratis, sin clave) y se actualizan cada
 10 minutos; a ese servicio solo se le manda el nombre de la ciudad y sus coordenadas.
 
-## 7. Bitácora de emisión
+## 8. Bitácora de emisión
 
 Todo lo que sale al aire queda anotado con su hora: canciones (y si fueron rotación, petición o puestas en
 cabina), anuncios y lo que dijo el locutor. En el apartado **Bitácora** eliges el día, filtras y descargas el CSV
@@ -263,6 +279,7 @@ src/                    Servidor
   emision.ts            Fila, lo que suena, peticiones y cuándo habla el locutor
   programacion.ts       Programas por horario (lee programacion.json)
   pauta.ts              Pauta comercial: campañas, tandas y reparto de impactos
+  agenda.ts             Eventos programados (Himno, enlaces, cortinas y avisos a hora fija)
   clima.ts              Clima de la ciudad (Open-Meteo) para el panel y el locutor
   configuracion.ts      Lo que se cambia en el apartado Configuración (manda sobre el .env)
   carpetas.ts           Explorador de carpetas para elegir música, cortinillas y anuncios
@@ -290,6 +307,7 @@ panel/                  Panel de cabina (navegador)
   duraciones.ts         Duración de cada archivo, para la hora estimada
   programacion.ts       Apartado Programación (editor de programacion.json)
   pauta.ts              Apartado Pauta (campañas, tandas y reporte para el cliente)
+  agenda.ts             Apartado Eventos
   bitacora.ts           Apartado Bitácora
   voz.ts                Voz del locutor (Web Speech API)
   api.ts                Cliente tipado de la API

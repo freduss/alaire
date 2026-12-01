@@ -9,6 +9,7 @@ import {
   decirAhora,
   escucharReproductor,
   leerAhora,
+  interrumpir,
   pausarReanudar,
   reproducirOReanudar,
   saltar,
@@ -26,9 +27,11 @@ import {
   pintarProgramacion,
   pintarCartuchos,
   pintarClima,
+  pintarProximoEvento,
   pintarResultados,
   pintarServidor,
 } from "./vista.ts";
+import { abrirAgenda, iniciarAgenda, recibir as recibirAgenda } from "./agenda.ts";
 import { abrirBitacora, iniciarBitacora, refrescarBitacora } from "./bitacora.ts";
 import { cargarCarpetas, elegirCarpeta, iniciarCarpetas } from "./carpetas.ts";
 import { abrirConfiguracion, iniciarConfiguracion } from "./configuracion.ts";
@@ -41,7 +44,7 @@ const TITULO = "Cabina · AlAire";
 
 // ---------------------------------------------------------------- Vistas (Cabina / Programación / Pauta / Bitácora)
 
-const VISTAS = ["cabina", "programacion", "pauta", "bitacora"] as const;
+const VISTAS = ["cabina", "programacion", "pauta", "eventos", "bitacora"] as const;
 type Vista = (typeof VISTAS)[number];
 let vista: Vista = "cabina";
 
@@ -49,6 +52,7 @@ const ABRIR: Record<Vista, (() => Promise<void>) | null> = {
   cabina: null,
   programacion: abrirProgramacion,
   pauta: abrirPauta,
+  eventos: abrirAgenda,
   bitacora: abrirBitacora,
 };
 
@@ -140,6 +144,12 @@ function conectarEventos(): void {
   escuchar(fuente, "mensaje", recibirMensaje);
   escuchar(fuente, "emision", aplicarEmision);
   escuchar(fuente, "clima", pintarClima);
+  escuchar(fuente, "agenda", recibirAgenda);
+  // Evento puntual: el servidor ya lo puso al frente de la fila; aquí se baja lo que suena.
+  escuchar(fuente, "interrumpir", () => void interrumpir());
+  escuchar(fuente, "decir", ({ texto }) => {
+    if (estado.alAire) void decirAhora(texto);
+  });
   escuchar(fuente, "config", ({ moderacion }) => ($<HTMLSelectElement>("#moderacion").value = moderacion));
   fuente.onerror = () => console.warn("Conexión de eventos perdida; reintentando…");
 }
@@ -267,6 +277,11 @@ function enlazarControles(): void {
   // Después de guardar se refresca "Programación de hoy"; la fila nueva llega sola por SSE.
   iniciarProgramacion(() => void cargarProgramacion().catch((err) => console.warn(err)));
   iniciarPauta();
+  // La agenda llega al abrir, al guardar y por SSE; su próximo evento va a la barra de estado.
+  iniciarAgenda((a) => {
+    estado.proximoEvento = a.proximo;
+    pintarProximoEvento();
+  });
   // Al guardar la configuración cambian los indicadores de la barra (IA, WhatsApp) y las voces disponibles.
   iniciarConfiguracion(() => void cargarEstado().catch((err) => console.warn(err)));
   $("#btn-config").onclick = () => void abrirVentanaConfiguracion();
@@ -323,6 +338,7 @@ pintarLista();
 iniciarReloj();
 await Promise.all([cargarEstado(), cargarFonoteca(), cargarEmision(), cargarProgramacion(), cargarCarpetas()]);
 api.clima().then(pintarClima).catch((err) => console.warn(err));
+api.agenda().then(recibirAgenda).catch((err) => console.warn(err));
 await cargarMensajes();
 pintarMensajes();
 conectarEventos();

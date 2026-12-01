@@ -113,6 +113,8 @@ export const config = {
     emision: path.join(raiz, "data", "emision.json"),
     /** Campañas y tandas de la pauta comercial (tienen datos de clientes: no se suben al repositorio). */
     pauta: path.join(raiz, "data", "pauta.json"),
+    /** Eventos programados (Himno Nacional, enlaces, cortinas a hora fija). */
+    agenda: path.join(raiz, "data", "agenda.json"),
     /** Carpetas elegidas desde el panel (mandan sobre las del .env). */
     carpetas: path.join(raiz, "data", "carpetas.json"),
     /** Un archivo por día con lo que salió al aire. */

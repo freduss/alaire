@@ -1,5 +1,5 @@
 // Estado del panel y ajustes guardados en este equipo.
-import type { Cancion, EstadoEditable, EstadoServidor, FotoEmision, ItemCola, Mensaje, ResumenProgramacion } from "../src/tipos.ts";
+import type { Cancion, EstadoAgenda, EstadoEditable, EstadoServidor, FotoEmision, ItemCola, Mensaje, ResumenProgramacion } from "../src/tipos.ts";
 
 export const VOL_FONDO = 0.18; // volumen de la música mientras habla el locutor
 export const PREPARAR_ANTES = 45; // segundos antes del final en que se pide el guion a Claude
@@ -49,4 +49,6 @@ export const estado = {
   zona: "America/Mexico_City",
   /** Programas de hoy, para mostrar cuál sigue. */
   programasHoy: [] as ResumenProgramacion["hoy"],
+  /** El próximo evento programado, para la cuenta regresiva de la barra de estado. */
+  proximoEvento: null as EstadoAgenda["proximo"],
 };

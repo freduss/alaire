@@ -58,7 +58,15 @@ async function tocarJingle(): Promise<void> {
   }
 }
 
+/** Fin programado de un enlace a una señal de internet (que no termina sola). */
+let finEnlace: ReturnType<typeof setTimeout> | undefined;
+
 async function reproducir(cancion: ItemCola, nivel = 1): Promise<void> {
+  clearTimeout(finEnlace);
+  // Un enlace dura lo que diga su evento: al cumplirse, se baja y se pasa a lo siguiente.
+  if (cancion.duracion && cancion.fuente === "evento") {
+    finEnlace = setTimeout(() => void interrumpir(), cancion.duracion * 1000);
+  }
   estado.sonando = cancion;
   estado.nivelMusica = nivel;
   aplicarVolumen();
@@ -145,12 +153,26 @@ export async function salirAlAire(): Promise<void> {
 }
 
 export function salirDelAire(): void {
+  clearTimeout(finEnlace);
   estado.alAire = false;
   audio.pause();
   audioJingle.pause();
   callar();
   pintarAire();
   api.aire(false).catch(() => {});
+}
+
+/**
+ * Corta lo que suena con un fundido y pasa a lo siguiente de la fila: para los eventos puntuales
+ * (el servidor ya los puso al frente) y para terminar un enlace a su hora.
+ */
+export async function interrumpir(): Promise<void> {
+  if (!estado.alAire || estado.enTransicion) return;
+  clearTimeout(finEnlace);
+  callar();
+  if (!audio.paused) await fundir(0, 1200);
+  audio.pause();
+  await transicion();
 }
 
 /** ▶: sale al aire, o reanuda si estaba en pausa. */
@@ -255,7 +277,11 @@ export function escucharReproductor(): void {
     if (dur && Number.isFinite(d)) dur.textContent = `-${mmss(d - audioCartucho.currentTime)}`;
   });
   audio.addEventListener("timeupdate", () => {
-    const { currentTime: t, duration: d } = audio;
+    // Los enlaces a una señal de internet no tienen duración propia: se usa la de su evento.
+    const t = audio.currentTime;
+    // Si el evento fija la duración, manda esa (aunque el archivo o la señal duren más).
+    const fija = estado.sonando?.fuente === "evento" ? estado.sonando.duracion : undefined;
+    const d = fija ? Math.min(fija, Number.isFinite(audio.duration) ? audio.duration : Infinity) : Number.isFinite(audio.duration) ? audio.duration : Number.NaN;
     $("#t-actual").textContent = mmss(t);
     $("#t-total").textContent = mmss(d);
     const restante = d ? d - t : 0;

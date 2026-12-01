@@ -87,7 +87,8 @@ interface Preparado {
 
 const esCadaN = (n: unknown): n is CadaN => VALORES_CADA_N.includes(n as CadaN);
 const esRotacion = (c: ItemCola) => c.fuente === "rotacion" || (!c.fuente && !c.msgId);
-const esAnuncio = (c: ItemCola | null | undefined) => c?.fuente === "anuncio";
+/** Anuncios y eventos programados: no son música (no cuentan como lugares de la fila ni separan artistas, y antes de ellos no habla el locutor). */
+const noEsMusica = (c: ItemCola | null | undefined) => c?.fuente === "anuncio" || c?.fuente === "evento";
 const al = <T>(arr: readonly T[]): T | undefined => arr[Math.floor(Math.random() * arr.length)];
 
 export class Emision {
@@ -200,7 +201,7 @@ export class Emision {
     if (!fuente.length) return;
 
     // Lo que sonó y lo que ya está en fila, en orden de emisión (lo más reciente al final).
-    const secuencia = [...this.historial.slice(0, 30).reverse(), ...(this.actual ? [this.actual] : []), ...this.cola].filter((c) => !esAnuncio(c));
+    const secuencia = [...this.historial.slice(0, 30).reverse(), ...(this.actual ? [this.actual] : []), ...this.cola].filter((c) => !noEsMusica(c));
     const cuantasRecientes = Math.min(30, Math.floor(fuente.length / 2));
     const separacion = this.#d.programador.separacionArtista;
 
@@ -208,7 +209,7 @@ export class Emision {
     // Con pocas canciones no siempre se pueden cumplir todas; lo más grave es duplicar en la fila,
     // luego repetir una que sonó hace poco y al final repetir artista.
     // Los anuncios formados no cuentan como lugares de la fila.
-    let canciones = this.cola.filter((c) => !esAnuncio(c)).length;
+    let canciones = this.cola.filter((c) => !noEsMusica(c)).length;
     while (canciones < TAM_COLA) {
       const enFila = new Set(this.cola.map((c) => c.id));
       const recientes = new Set(secuencia.slice(-cuantasRecientes).map((c) => c.id));
@@ -251,10 +252,18 @@ export class Emision {
     }
   }
 
+  /** Pone un evento programado al frente de la fila (sale en la siguiente transición, o ya si el panel interrumpe). */
+  insertarEvento(item: Omit<ItemCola, "uid">): ItemCola {
+    const conUid: ItemCola = { ...item, uid: ++this.#uid };
+    this.cola.unshift(conUid);
+    this.#cambio();
+    return conUid;
+  }
+
   /** La canción al aire; si suena un anuncio, la última que sonó (para contestar "¿qué suena?"). */
   get cancionAlAire(): ItemCola | null {
-    if (!esAnuncio(this.actual)) return this.actual;
-    return this.historial.find((c) => !esAnuncio(c)) ?? null;
+    if (!noEsMusica(this.actual)) return this.actual;
+    return this.historial.find((c) => !noEsMusica(c)) ?? null;
   }
 
   /**
@@ -262,13 +271,13 @@ export class Emision {
    * y la vuelve a llenar. Los anuncios se quedan: salen de otra carpeta.
    */
   depurar(): void {
-    this.cola = this.cola.filter((c) => esAnuncio(c) || this.#d.musica.porId(c.id));
+    this.cola = this.cola.filter((c) => noEsMusica(c) || this.#d.musica.porId(c.id));
     this.revisarPrograma({ forzar: true });
   }
 
   /** Lugar en la fila (1 = la siguiente canción, sin contar anuncios) del primer elemento que cumpla, o undefined. */
   posicion(cumple: (c: ItemCola) => boolean): number | undefined {
-    const i = this.cola.filter((c) => !esAnuncio(c)).findIndex(cumple);
+    const i = this.cola.filter((c) => !noEsMusica(c)).findIndex(cumple);
     return i === -1 ? undefined : i + 1;
   }
 
@@ -376,9 +385,9 @@ export class Emision {
   ): Promise<PlanEscrito | null> {
     const siguiente = this.cola[0] ?? null;
     // Antes de un anuncio no se habla (los mensajes esperan a la siguiente canción).
-    if (esAnuncio(siguiente)) return null;
+    if (noEsMusica(siguiente)) return null;
     // Si lo último fue un anuncio, el locutor viene de la última canción.
-    if (esAnuncio(anterior)) anterior = this.historial.find((c) => !esAnuncio(c)) ?? null;
+    if (noEsMusica(anterior)) anterior = this.historial.find((c) => !noEsMusica(c)) ?? null;
     const programa = this.programa;
     const { claveHora } = this.#d.programador.momento(this.#ahora());
     const inicioPrograma = Boolean(programa) && programa?.nombre !== this.#programaAnunciado;
@@ -465,7 +474,9 @@ export class Emision {
     // La tanda va antes de lo que siga (no al abrir la emisión).
     if (tipo !== "apertura") {
       const tanda = this.#d.tanda?.() ?? [];
-      this.cola.unshift(...tanda.map((a) => ({ ...a, uid: ++this.#uid })));
+      // Antes de lo que siga, pero después de un evento programado que ya esté esperando turno.
+      const pos = this.cola.findIndex((c) => c.fuente !== "evento");
+      this.cola.splice(pos === -1 ? this.cola.length : pos, 0, ...tanda.map((a) => ({ ...a, uid: ++this.#uid })));
     }
 
     const preparado = tipo === "apertura" ? null : this.#preparado;
@@ -494,7 +505,7 @@ export class Emision {
       this.desdeIntervencion = 0;
       this.#programaAnunciado = escrito.programa;
       this.#horaAnunciada = escrito.claveHora;
-    } else if (cancion && !esAnuncio(cancion)) {
+    } else if (cancion && !noEsMusica(cancion)) {
       this.desdeIntervencion++;
     }
     // Al salir de un programa a un hueco sin programa no hay nada que presentar.

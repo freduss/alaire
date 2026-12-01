@@ -8,8 +8,11 @@ export interface Cancion {
   url: string;
 }
 
-/** Quién metió la canción a la fila. "anuncio": spot de una campaña de la pauta comercial. */
-export type FuenteItem = "rotacion" | "operador" | "peticion" | "anuncio";
+/**
+ * Quién metió la canción a la fila. "anuncio": spot de una campaña de la pauta comercial;
+ * "evento": un evento programado (archivo o enlace a una señal de internet).
+ */
+export type FuenteItem = "rotacion" | "operador" | "peticion" | "anuncio" | "evento";
 
 /** Una canción formada en la fila. `uid` distingue dos veces la misma canción. */
 export interface ItemCola extends Cancion {
@@ -26,6 +29,10 @@ export interface ItemCola extends Cancion {
   sonoEn?: string;
   /** Si es un anuncio: la campaña de la pauta (en `titulo` va el nombre de la campaña y en `artista` el cliente). */
   campanaId?: string;
+  /** Si es un evento programado: cuál. */
+  eventoId?: string;
+  /** Segundos que dura, para los enlaces a una señal de internet (que no terminan solos). */
+  duracion?: number;
 }
 
 // ---------------------------------------------------------------- Clima (Open-Meteo)
@@ -136,7 +143,7 @@ export type RespuestaCarpeta = { ok: true; carpetas: InfoCarpeta[] } | { ok: fal
 
 // ---------------------------------------------------------------- Bitácora de emisión
 
-export type TipoBitacora = "cancion" | "anuncio" | "locutor";
+export type TipoBitacora = "cancion" | "anuncio" | "locutor" | "evento";
 
 /** Lo que salió al aire, en el orden en que salió. Se guarda un archivo por día (data/bitacora/AAAA-MM-DD.jsonl). */
 export interface EntradaBitacora {
@@ -164,6 +171,42 @@ export interface DiaBitacora {
   fecha: string;
   entradas: EntradaBitacora[];
 }
+
+// ---------------------------------------------------------------- Eventos programados
+
+export const TIPOS_EVENTO = ["archivo", "enlace", "locucion"] as const;
+/** archivo: pone un audio · enlace: conecta una señal de internet un rato · locucion: el locutor lee un texto. */
+export type TipoEvento = (typeof TIPOS_EVENTO)[number];
+
+/** Un evento a hora fija (el Himno Nacional, La Hora Nacional, la cortina del noticiero…). */
+export interface Evento {
+  id: string;
+  nombre: string;
+  tipo: TipoEvento;
+  dias: Dia[];
+  /** "HH:MM" en la zona horaria de la estación. */
+  hora: string;
+  /** "inmediato": a la hora exacta, bajando lo que suena · "espera": en cuanto termine la canción. */
+  modo: "inmediato" | "espera";
+  activo: boolean;
+  /** Para "archivo": de qué carpeta y cuál (ruta relativa a esa carpeta). */
+  biblioteca: "jingles" | "musica";
+  archivo: string;
+  /** Para "enlace": la dirección de la señal y cuántos minutos dura. */
+  url: string;
+  duracionMin: number;
+  /** Para "locucion": lo que dice el locutor. */
+  texto: string;
+}
+
+export interface EstadoAgenda {
+  eventos: Evento[];
+  /** El siguiente evento activo que va a sonar, con su momento (ISO). */
+  proximo: { id: string; nombre: string; cuando: string } | null;
+  avisos: string[];
+}
+
+export type RespuestaAgenda = { ok: true; agenda: EstadoAgenda } | { ok: false; errores: string[] };
 
 // ---------------------------------------------------------------- Pauta comercial
 
@@ -454,4 +497,10 @@ export interface MapaEventos {
   emision: FotoEmision;
   config: ConfigCabina;
   clima: ClimaActual | null;
+  /** Cambió la agenda de eventos o ya salió uno (para el próximo evento de la barra de estado). */
+  agenda: EstadoAgenda;
+  /** Un evento puntual: los paneles al aire bajan lo que suena y pasan a lo siguiente de la fila. */
+  interrumpir: { eventoId: string };
+  /** Un evento de locución: el panel lo dice al aire. */
+  decir: { texto: string; eventoId: string };
 }

@@ -3,6 +3,7 @@
 // Las rutas HTTP solo traducen peticiones a llamadas de esta clase.
 import crypto from "node:crypto";
 import path from "node:path";
+import { Agenda, type AgendaGuardada } from "./agenda.ts";
 import { ArchivoJson } from "./almacen.ts";
 import { esCarpeta } from "./carpetas.ts";
 import { Clima } from "./clima.ts";
@@ -28,6 +29,9 @@ import {
   type TipoCarpeta,
   type DiaBitacora,
   type EditorProgramacion,
+  type EstadoAgenda,
+  type Evento,
+  type RespuestaAgenda,
   type EntradaBitacora,
   type EstadoPauta,
   type ItemCola,
@@ -58,6 +62,9 @@ export interface EntradaMensaje {
   origen?: Origen;
 }
 
+/** Cada cuánto se revisa si ya toca un evento programado. */
+const REVISAR_AGENDA_MS = 5_000;
+
 /** Cada cuánto se revisa si cambió el programa al aire. */
 const REVISAR_PROGRAMA_MS = 30_000;
 
@@ -69,6 +76,8 @@ export class Cabina {
   /** Las fechas de la bitácora van en la zona horaria de la programación. */
   readonly bitacora = new Bitacora(config.archivos.bitacora, () => this.programador.zonaHoraria);
   readonly pauta = new Pauta(new ArchivoJson<PautaGuardada>(config.archivos.pauta), this.anuncios);
+  /** Eventos programados (Himno Nacional, La Hora Nacional, cortinas a hora fija). */
+  readonly agenda = new Agenda(new ArchivoJson<AgendaGuardada>(config.archivos.agenda), { jingles: this.jingles, musica: this.musica });
   readonly buzon = new Buzon(new ArchivoJson<Mensaje[]>(config.archivos.mensajes));
   // Si se cierra el último panel, ya nada suena.
   readonly eventos = new Eventos(() => this.emision.salir());
@@ -111,7 +120,7 @@ export class Cabina {
   async iniciar(): Promise<void> {
     // Primero la configuración: lo que sigue ya usa la zona, las claves y los límites del panel.
     await this.configuracion.cargar();
-    await Promise.all([this.buzon.cargar(), this.pauta.cargar(), this.#cargarCarpetas()]);
+    await Promise.all([this.buzon.cargar(), this.pauta.cargar(), this.agenda.cargar(), this.#cargarCarpetas()]);
     await this.#leerMusicaYProgramacion();
     // Lo que ya salió hoy cuenta para la pauta (por si se reinició a media jornada).
     const hoy = this.bitacora.hoy();
@@ -120,6 +129,9 @@ export class Cabina {
     for (const aviso of this.programador.resumen(new Date()).avisos) console.warn(`[programacion] ${aviso}`);
     for (const aviso of this.pauta.avisos()) console.warn(`[pauta] ${aviso}`);
     this.clima.iniciar();
+    for (const aviso of this.agenda.avisos()) console.warn(`[agenda] ${aviso}`);
+    // Los eventos se revisan seguido para que los puntuales entren a la hora exacta.
+    setInterval(() => this.#revisarAgenda(), REVISAR_AGENDA_MS).unref();
     // Al cambiar de programa, la fila se rehace aunque nadie esté pidiendo canciones.
     setInterval(() => this.emision.revisarPrograma(), REVISAR_PROGRAMA_MS).unref();
   }
@@ -133,6 +145,72 @@ export class Cabina {
   async #leerMusicaYProgramacion(): Promise<void> {
     await Promise.all([this.musica.escanear(), this.jingles.escanear(), this.anuncios.escanear(), this.programador.cargar()]);
     this.programador.indexar(this.musica);
+  }
+
+  // ---------------------------------------------------------------- Eventos programados
+
+  #revisarAgenda(): void {
+    const ahora = new Date();
+    const m = this.programador.momento(ahora);
+    const vencidos = this.agenda.vencidos(this.bitacora.hoy(), m.dia, m.minutos);
+    for (const e of vencidos) {
+      const r = this.#dispararEvento(e);
+      console.log(`[agenda] ${e.nombre}: ${r.mensaje}`);
+    }
+    if (vencidos.length) this.eventos.emitir("agenda", this.estadoAgenda());
+  }
+
+  /** Pone el evento al aire: lo mete al frente de la fila (y si es puntual, los paneles cortan lo que suena) o lo dice. */
+  #dispararEvento(e: Evento): { ok: boolean; mensaje: string } {
+    if (!this.emision.alAire) return { ok: false, mensaje: "no salió: la estación está fuera del aire." };
+    if (e.tipo === "locucion") {
+      this.eventos.emitir("decir", { texto: e.texto, eventoId: e.id });
+      this.bitacora.registrar({ tipo: "evento", titulo: e.nombre, artista: "Locución", texto: e.texto, fuente: "evento", programa: this.emision.programa?.nombre ?? null });
+      return { ok: true, mensaje: "el locutor lo dice al aire." };
+    }
+    let item: Omit<ItemCola, "uid">;
+    if (e.tipo === "archivo") {
+      const c = this.agenda.archivoDe(e);
+      if (!c) return { ok: false, mensaje: `no salió: no se encuentra el archivo "${e.archivo}".` };
+      item = { ...c, titulo: e.nombre, artista: c.titulo, fuente: "evento", eventoId: e.id };
+    } else {
+      item = { id: `enlace:${e.id}`, titulo: e.nombre, artista: "Enlace en vivo", url: e.url, fuente: "evento", eventoId: e.id, duracion: e.duracionMin * 60 };
+    }
+    this.emision.insertarEvento(item);
+    if (e.modo === "inmediato") {
+      this.eventos.emitir("interrumpir", { eventoId: e.id });
+      return { ok: true, mensaje: "entra ya (se baja lo que estaba sonando)." };
+    }
+    return { ok: true, mensaje: "entra en cuanto termine la canción." };
+  }
+
+  estadoAgenda(): EstadoAgenda {
+    const ahora = new Date();
+    const m = this.programador.momento(ahora);
+    return { eventos: this.agenda.eventos, proximo: this.agenda.proximo(m.dia, m.minutos, ahora), avisos: this.agenda.avisos() };
+  }
+
+  guardarEvento(datos: unknown): RespuestaAgenda {
+    const r = this.agenda.guardar(datos);
+    if (!r.ok) return r;
+    const estado = this.estadoAgenda();
+    this.eventos.emitir("agenda", estado);
+    return { ok: true, agenda: estado };
+  }
+
+  borrarEvento(id: unknown): RespuestaAgenda {
+    if (typeof id !== "string" || !this.agenda.borrar(id)) return { ok: false, errores: ["El evento no existe."] };
+    const estado = this.estadoAgenda();
+    this.eventos.emitir("agenda", estado);
+    return { ok: true, agenda: estado };
+  }
+
+  /** "Probar ahora": dispara un evento en este momento (sin esperar su hora). */
+  probarEvento(id: unknown): { ok: boolean; mensaje: string } {
+    const e = typeof id === "string" ? this.agenda.porId(id) : undefined;
+    if (!e) return { ok: false, mensaje: "El evento no existe." };
+    const r = this.#dispararEvento(e);
+    return { ok: r.ok, mensaje: `${e.nombre}: ${r.mensaje}` };
   }
 
   // ---------------------------------------------------------------- Configuración
@@ -245,7 +323,7 @@ export class Cabina {
     const anuncio = item.fuente === "anuncio";
     this.bitacora.registrar(
       {
-        tipo: anuncio ? "anuncio" : "cancion",
+        tipo: anuncio ? "anuncio" : item.fuente === "evento" ? "evento" : "cancion",
         titulo: item.titulo,
         artista: item.artista,
         archivo: item.id,
