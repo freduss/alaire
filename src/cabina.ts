@@ -1,18 +1,49 @@
-// La cabina une todas las piezas: fonoteca, buzón de mensajes, emisión, locutor y WhatsApp.
+// La cabina une todas las piezas: fonoteca, programación, pauta comercial, bitácora, buzón de mensajes,
+// emisión, locutor y WhatsApp.
 // Las rutas HTTP solo traducen peticiones a llamadas de esta clase.
 import crypto from "node:crypto";
+import path from "node:path";
 import { ArchivoJson } from "./almacen.ts";
+import { esCarpeta } from "./carpetas.ts";
+import { Clima } from "./clima.ts";
+import { Configuracion, type ConfiguracionGuardada } from "./configuracion.ts";
+import { vozGemini } from "./gemini.ts";
 import { Atencion } from "./atencion.ts";
 import { Biblioteca } from "./biblioteca.ts";
+import { Bitacora, diasEntre, esFecha, MAX_DIAS_REPORTE } from "./bitacora.ts";
 import { Buzon } from "./buzon.ts";
 import { config } from "./config.ts";
 import { Emision, type EstadoGuardado } from "./emision.ts";
 import { Eventos } from "./eventos.ts";
-import { analisisManual, analizarMensaje, generarGuion, guionPlantilla, iaDisponible, nombreIa, SinDecision, type DatosGuion } from "./locutor-ia.ts";
+import { analisisManual, analizarMensaje, generarGuion, guionPlantilla, iaDisponible, nombreIa, probarIa, SinDecision, type DatosGuion } from "./locutor-ia.ts";
+import { Pauta, type PautaGuardada } from "./pauta.ts";
 import { Programador } from "./programacion.ts";
 import type { Situacion } from "./locutor-ia.ts";
 import { VozIa } from "./voz-ia.ts";
-import type { EstadoEditable, EstadoServidor, Guion, Mensaje, Moderacion, Origen, PeticionGuion, ResumenProgramacion } from "./tipos.ts";
+import {
+  TIPOS_CARPETA,
+  type InfoCarpeta,
+  type RespuestaCarpeta,
+  type ResultadoPrueba,
+  type TipoCarpeta,
+  type DiaBitacora,
+  type EditorProgramacion,
+  type EntradaBitacora,
+  type EstadoPauta,
+  type ItemCola,
+  type Plan,
+  type ReportePauta,
+  type RespuestaPauta,
+  type EstadoEditable,
+  type EstadoServidor,
+  type Guion,
+  type Mensaje,
+  type Moderacion,
+  type Origen,
+  type PeticionGuion,
+  type ResumenProgramacion,
+  type RevisionProgramacion,
+} from "./tipos.ts";
 import * as whatsapp from "./whatsapp.ts";
 
 /** Un mensaje que llega por WhatsApp o que el operador captura a mano. */
@@ -33,7 +64,11 @@ const REVISAR_PROGRAMA_MS = 30_000;
 export class Cabina {
   readonly musica = new Biblioteca(config.carpetaMusica, "/musica");
   readonly jingles = new Biblioteca(config.carpetaJingles, "/jingles");
+  readonly anuncios = new Biblioteca(config.carpetaAnuncios, "/anuncios");
   readonly programador = new Programador(config.archivos.programacion);
+  /** Las fechas de la bitácora van en la zona horaria de la programación. */
+  readonly bitacora = new Bitacora(config.archivos.bitacora, () => this.programador.zonaHoraria);
+  readonly pauta = new Pauta(new ArchivoJson<PautaGuardada>(config.archivos.pauta), this.anuncios);
   readonly buzon = new Buzon(new ArchivoJson<Mensaje[]>(config.archivos.mensajes));
   // Si se cierra el último panel, ya nada suena.
   readonly eventos = new Eventos(() => this.emision.salir());
@@ -48,7 +83,12 @@ export class Cabina {
       const msg = item.msgId ? this.buzon.porId(item.msgId) : undefined;
       if (msg) void this.atencion.avisarQueSuena(msg, item);
     },
-    minutosRepetirCancion: config.limites.minutosRepetirCancion,
+    alSonar: (item, plan) => this.#anotar(item, plan),
+    tanda: () => this.pauta.tanda(this.programador.momento(new Date()), this.bitacora.hoy()),
+    // Se lee en cada uso: se puede cambiar desde Configuración.
+    get minutosRepetirCancion() {
+      return config.limites.minutosRepetirCancion;
+    },
   });
   readonly atencion = new Atencion({
     buzon: this.buzon,
@@ -57,14 +97,29 @@ export class Cabina {
     publicar: (msg) => this.#publicar(msg),
   });
   readonly voz = new VozIa();
+  /** Clima de la ciudad de la estación (panel y "hora y temperatura" del locutor). */
+  readonly clima = new Clima((c) => this.eventos.emitir("clima", c));
+  /** Lo que se cambia en el apartado Configuración (estación, IA, voz, WhatsApp, límites). */
+  readonly configuracion = new Configuracion(new ArchivoJson<ConfiguracionGuardada>(config.archivos.configuracion));
   /** "auto": lo apto entra solo · "manual": el operador aprueba todo. */
   moderacion: Moderacion = "auto";
 
+  /** Carpetas elegidas en el panel; las que no estén aquí salen del .env. */
+  readonly #archivoCarpetas = new ArchivoJson<Partial<Record<TipoCarpeta, string>>>(config.archivos.carpetas);
+  #carpetasElegidas: Partial<Record<TipoCarpeta, string>> = {};
+
   async iniciar(): Promise<void> {
-    await this.buzon.cargar();
+    // Primero la configuración: lo que sigue ya usa la zona, las claves y los límites del panel.
+    await this.configuracion.cargar();
+    await Promise.all([this.buzon.cargar(), this.pauta.cargar(), this.#cargarCarpetas()]);
     await this.#leerMusicaYProgramacion();
+    // Lo que ya salió hoy cuenta para la pauta (por si se reinició a media jornada).
+    const hoy = this.bitacora.hoy();
+    this.pauta.contar(hoy, await this.bitacora.leer(hoy));
     await this.emision.cargar();
     for (const aviso of this.programador.resumen(new Date()).avisos) console.warn(`[programacion] ${aviso}`);
+    for (const aviso of this.pauta.avisos()) console.warn(`[pauta] ${aviso}`);
+    this.clima.iniciar();
     // Al cambiar de programa, la fila se rehace aunque nadie esté pidiendo canciones.
     setInterval(() => this.emision.revisarPrograma(), REVISAR_PROGRAMA_MS).unref();
   }
@@ -76,12 +131,181 @@ export class Cabina {
   }
 
   async #leerMusicaYProgramacion(): Promise<void> {
-    await Promise.all([this.musica.escanear(), this.jingles.escanear(), this.programador.cargar()]);
+    await Promise.all([this.musica.escanear(), this.jingles.escanear(), this.anuncios.escanear(), this.programador.cargar()]);
     this.programador.indexar(this.musica);
+  }
+
+  // ---------------------------------------------------------------- Configuración
+
+  /** Comprueba la IA, la voz o WhatsApp con la configuración actual. */
+  async probar(que: unknown): Promise<ResultadoPrueba> {
+    const conLimite = <T>(p: Promise<T>) =>
+      Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(new Error("No respondió a tiempo.")), 30_000))]);
+    try {
+      if (que === "ia") {
+        if (!iaDisponible()) return { ok: false, mensaje: `Falta la clave de ${nombreIa()}.` };
+        const r = await conLimite(probarIa());
+        return { ok: true, mensaje: `${nombreIa()} respondió: “${r.slice(0, 60)}”` };
+      }
+      if (que === "voz") {
+        if (!config.gemini.apiKey) return { ok: false, mensaje: "La voz natural necesita la clave de Gemini." };
+        const audio = await conLimite(vozGemini("Prueba de voz."));
+        return { ok: true, mensaje: `Gemini generó la voz (${Math.round(audio.length / 1024)} KB).` };
+      }
+      if (que === "whatsapp") return { ok: true, mensaje: `Meta reconoce el número: ${await conLimite(whatsapp.probarConexion())}` };
+      return { ok: false, mensaje: "Prueba desconocida." };
+    } catch (err) {
+      return { ok: false, mensaje: (err as Error).message };
+    }
+  }
+
+  // ---------------------------------------------------------------- Carpetas (música, cortinillas y anuncios)
+
+  #biblioteca(tipo: TipoCarpeta): Biblioteca {
+    return { musica: this.musica, jingles: this.jingles, anuncios: this.anuncios }[tipo];
+  }
+
+  #carpetaEnv(tipo: TipoCarpeta): string | null {
+    return { musica: config.carpetaMusica, jingles: config.carpetaJingles, anuncios: config.carpetaAnuncios }[tipo];
+  }
+
+  async #cargarCarpetas(): Promise<void> {
+    const guardadas = (await this.#archivoCarpetas.leer()) ?? {};
+    for (const tipo of TIPOS_CARPETA) {
+      const ruta = guardadas[tipo];
+      if (typeof ruta !== "string" || !ruta) continue;
+      this.#carpetasElegidas[tipo] = ruta;
+      this.#biblioteca(tipo).usar(ruta);
+    }
+  }
+
+  carpetas(): InfoCarpeta[] {
+    return TIPOS_CARPETA.map((tipo) => {
+      const b = this.#biblioteca(tipo);
+      const rutaEnv = this.#carpetaEnv(tipo);
+      return { tipo, ruta: b.carpeta, desde: this.#carpetasElegidas[tipo] ? "panel" : rutaEnv ? "env" : null, archivos: b.total, rutaEnv };
+    });
+  }
+
+  /** Cambia una carpeta desde el panel y la vuelve a leer. Con `ruta` null se regresa a la del .env. */
+  async cambiarCarpeta(tipo: unknown, ruta: unknown): Promise<RespuestaCarpeta> {
+    if (!TIPOS_CARPETA.includes(tipo as TipoCarpeta)) return { ok: false, error: "Tipo de carpeta desconocido." };
+    const t = tipo as TipoCarpeta;
+    if (ruta !== null && (typeof ruta !== "string" || !ruta.trim())) return { ok: false, error: "Elige una carpeta." };
+    if (typeof ruta === "string") {
+      const completa = path.resolve(ruta.trim());
+      if (!(await esCarpeta(completa))) return { ok: false, error: "Esa carpeta no existe o no se puede abrir." };
+      this.#carpetasElegidas[t] = completa;
+    } else {
+      delete this.#carpetasElegidas[t];
+    }
+    const b = this.#biblioteca(t);
+    b.usar(this.#carpetasElegidas[t] ?? this.#carpetaEnv(t));
+    this.#archivoCarpetas.guardar(this.#carpetasElegidas);
+    await b.escanear();
+    if (t === "musica") {
+      // Lo que estaba en la fila de la carpeta anterior ya no existe.
+      this.programador.indexar(this.musica);
+      this.emision.depurar();
+    }
+    console.log(`[carpetas] ${t}: ${b.carpeta ?? "sin carpeta"} (${b.total} archivos)`);
+    return { ok: true, carpetas: this.carpetas() };
   }
 
   programacion(): ResumenProgramacion {
     return this.programador.resumen(new Date());
+  }
+
+  editorProgramacion(): EditorProgramacion {
+    return this.programador.editor();
+  }
+
+  revisarProgramacion(datos: unknown): RevisionProgramacion {
+    return this.programador.revisar(datos, this.musica);
+  }
+
+  /** Guarda lo hecho en el editor del panel y lo aplica al aire sin reiniciar. */
+  async guardarProgramacion(datos: unknown): Promise<RevisionProgramacion> {
+    const antes = this.programador.musicaEnCurso(new Date());
+    const r = await this.programador.guardar(datos, this.musica);
+    if (!r.ok) return r;
+    this.programador.indexar(this.musica);
+    // La música de la fila solo se rehace si cambió la del programa en curso; si no, solo se avisa a los paneles.
+    this.emision.revisarPrograma({ forzar: antes !== this.programador.musicaEnCurso(new Date()), avisar: true });
+    return r;
+  }
+
+  // ---------------------------------------------------------------- Bitácora y pauta comercial
+
+  /** Anota en la bitácora lo que empieza a sonar (y lo que dijo el locutor antes) y cuenta los anuncios. */
+  #anotar(item: ItemCola, plan: Plan | null): void {
+    const ahora = new Date();
+    const programa = this.emision.programa?.nombre ?? null;
+    if (plan) this.bitacora.registrar({ tipo: "locutor", titulo: "Locutor", artista: "", texto: plan.texto, programa }, ahora);
+    const anuncio = item.fuente === "anuncio";
+    this.bitacora.registrar(
+      {
+        tipo: anuncio ? "anuncio" : "cancion",
+        titulo: item.titulo,
+        artista: item.artista,
+        archivo: item.id,
+        fuente: item.fuente ?? "rotacion",
+        programa,
+        pedidaPor: item.pedidaPor,
+        campanaId: item.campanaId,
+      },
+      ahora,
+    );
+    if (anuncio && item.campanaId) this.pauta.sumar(this.bitacora.hoy(), item.campanaId);
+  }
+
+  async bitacoraDe(fecha?: unknown): Promise<DiaBitacora> {
+    const dia = esFecha(fecha) ? fecha : this.bitacora.hoy();
+    return { fecha: dia, entradas: await this.bitacora.leer(dia) };
+  }
+
+  estadoPauta(): EstadoPauta {
+    const fecha = this.bitacora.hoy();
+    return {
+      ajustes: this.pauta.ajustes,
+      campanas: this.pauta.campanas,
+      anuncios: this.anuncios.todas(),
+      carpetaAnuncios: this.anuncios.carpeta,
+      fecha,
+      emitidosHoy: this.pauta.emitidos(fecha),
+      avisos: this.pauta.avisos(),
+    };
+  }
+
+  guardarCampana(datos: unknown): RespuestaPauta {
+    const r = this.pauta.guardarCampana(datos);
+    return r.ok ? { ok: true, pauta: this.estadoPauta() } : r;
+  }
+
+  borrarCampana(id: unknown): RespuestaPauta {
+    if (typeof id !== "string" || !this.pauta.borrarCampana(id)) return { ok: false, errores: ["La campaña no existe."] };
+    return { ok: true, pauta: this.estadoPauta() };
+  }
+
+  ajustarPauta(datos: unknown): RespuestaPauta {
+    const r = this.pauta.ajustar(datos);
+    return r.ok ? { ok: true, pauta: this.estadoPauta() } : r;
+  }
+
+  /** Programados contra emitidos, y cada emisión, entre dos fechas (para comprobarle al cliente). */
+  async reportePauta(desde: unknown, hasta: unknown, cliente?: unknown): Promise<ReportePauta | { error: string }> {
+    if (!esFecha(desde) || !esFecha(hasta)) return { error: "Elige las dos fechas del reporte." };
+    const dias = diasEntre(desde, hasta);
+    if (!dias.length) return { error: `El rango va al revés o pasa de ${MAX_DIAS_REPORTE} días.` };
+    const bitacora = new Map<string, EntradaBitacora[]>();
+    for (const dia of dias) bitacora.set(dia, await this.bitacora.leer(dia));
+    const delCliente = typeof cliente === "string" && cliente ? cliente : undefined;
+    const filas = this.pauta.reporte(desde, hasta, bitacora, delCliente);
+    const ids = new Set(filas.map((f) => f.campanaId));
+    const emisiones = [...bitacora.entries()].flatMap(([dia, entradas]) =>
+      entradas.filter((e) => e.tipo === "anuncio" && e.campanaId && ids.has(e.campanaId)).map((e) => ({ ...e, fecha: dia })),
+    );
+    return { desde, hasta, filas, emisiones };
   }
 
   estado(): EstadoServidor {
@@ -95,6 +319,7 @@ export class Cabina {
       carpetaMusica: this.musica.carpeta,
       totalCanciones: this.musica.total,
       totalJingles: this.jingles.total,
+      totalAnuncios: this.anuncios.total,
       moderacion: this.moderacion,
     };
   }
@@ -220,6 +445,7 @@ export class Cabina {
       programa: p.programa !== undefined ? p.programa : enCurso && { nombre: enCurso.nombre, descripcion: enCurso.descripcion },
       inicioPrograma: p.inicioPrograma === true,
       identificarHora: p.identificarHora === true,
+      clima: p.identificarHora === true ? this.clima.paraLocutor() : null,
       anterior: p.anterior,
       siguiente: p.siguiente,
       mensajes: this.buzon

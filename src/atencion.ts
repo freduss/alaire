@@ -173,7 +173,7 @@ export class Atencion {
       nombre: a?.nombre_al_aire || msg.nombre,
       mensaje: msg.texto,
       hora: ahora.toLocaleTimeString("es-MX", { timeZone: programador.zonaHoraria, hour: "numeric", minute: "2-digit", hour12: true }),
-      sonando: emision.alAire && emision.actual ? cita(emision.actual) : null,
+      sonando: emision.alAire && emision.cancionAlAire ? cita(emision.cancionAlAire) : null,
       programa: programa ? `${programa.nombre} (${programa.inicio}–${programa.fin})` : null,
       programacionHoy: programador.resumen(ahora).hoy.map((p) => `${p.inicio}–${p.fin} ${p.nombre}${p.descripcion ? `: ${p.descripcion}` : ""}`),
       peticion,

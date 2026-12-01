@@ -3,6 +3,8 @@ node_modules/
 data/
 # Programación propia de cada estación (se copia de programacion.ejemplo.json)
 programacion.json
+programacion.anterior.json
+programacion.json.tmp
 # Generados por "npm run build" a partir de panel/
 public/app.js
 public/app.js.map

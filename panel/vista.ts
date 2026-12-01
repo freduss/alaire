@@ -1,20 +1,29 @@
 // Pintado del panel. Solo lee el estado y llama a la API; no decide nada de la emisión.
 import type {
   AccionCola,
+  Cancion,
+  ClimaActual,
   EstadoEditable,
   EstadoPeticion,
   EstadoServidor,
+  FuenteItem,
+  ItemCola,
   Mensaje,
   ProgramaInfo,
+  TipoCarpeta,
   ResumenProgramacion,
 } from "../src/tipos.ts";
 import { api } from "./api.ts";
-import { $, h, nombreCancion, normalizar } from "./dom.ts";
+import { $, h, mmss, nombreCancion, normalizar } from "./dom.ts";
+import { duracion, pedirDuraciones } from "./duraciones.ts";
 import { estado } from "./estado.ts";
 
 /** Acciones que la vista dispara pero que viven en otros módulos (las conecta main.ts). */
 export const acciones = {
   leerAhora: (_m: Mensaje): void => {},
+  elegirCarpeta: (_tipo: TipoCarpeta): void => {},
+  tocarCartucho: (_c: Cancion): void => {},
+  abrirConfiguracion: (): void => {},
 };
 
 // Los cambios a la fila los hace el servidor; el panel se repinta cuando llega la foto nueva por SSE.
@@ -28,6 +37,7 @@ export function pintarServidor(s: EstadoServidor): void {
     h("span", { class: `chip ${s.whatsapp ? "ok" : "mal"}` }, s.whatsapp ? "WhatsApp configurado" : "WhatsApp sin configurar"),
     h("span", { class: `chip ${s.totalCanciones ? "ok" : "mal"}` }, `${s.totalCanciones} canciones`),
     ...(s.totalJingles ? [h("span", { class: "chip" }, `${s.totalJingles} cortinillas`)] : []),
+    ...(s.totalAnuncios ? [h("span", { class: "chip" }, `${s.totalAnuncios} anuncios`)] : []),
   );
 }
 
@@ -36,16 +46,42 @@ export function pintarAire(): void {
   b.textContent = estado.alAire ? "■ Salir del aire" : "▶ Salir al aire";
   b.classList.toggle("activo", estado.alAire);
   $("#punto-aire").classList.toggle("vivo", estado.alAire);
-  $("#estado-aire").textContent = estado.alAire ? "Al aire" : "Fuera del aire";
+  $("#estado-aire").textContent = estado.alAire ? "En el aire" : "Fuera del aire";
+  $("#btn-play").classList.toggle("activo", estado.alAire);
+  for (const id of ["#btn-pausa", "#btn-saltar", "#btn-stop"]) $<HTMLButtonElement>(id).disabled = !estado.alAire;
+}
+
+const ORIGEN: Record<FuenteItem, string> = { rotacion: "Rotación", operador: "Cabina", peticion: "Petición", anuncio: "Pauta" };
+const origenDe = (c: ItemCola) => (c.fuente === "peticion" && c.pedidaPor ? `Petición de ${c.pedidaPor}` : ORIGEN[c.fuente ?? "rotacion"]);
+const nombreCorto = (c: ItemCola | null | undefined) => (c ? `${c.titulo}${c.artista ? ` — ${c.artista}` : ""}` : "—");
+
+/** "HH:MM:SS" en la zona de la estación. */
+const horaDe = (fecha: Date) =>
+  fecha.toLocaleTimeString("es-MX", { timeZone: estado.zona, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+
+const reproductor = () => $<HTMLAudioElement>("#reproductor");
+
+/** Segundos que le faltan a lo que suena (0 si no se sabe). */
+function restanteActual(): number {
+  const a = reproductor();
+  const actual = estado.emision.actual;
+  if (!actual || estado.sonando?.uid !== actual.uid || !Number.isFinite(a.duration)) return 0;
+  return Math.max(0, a.duration - a.currentTime);
 }
 
 export function pintarActual(): void {
   const c = estado.sonando;
   $("#titulo-actual").textContent = c?.titulo || "—";
-  $("#artista-actual").textContent = c?.artista || "";
+  $("#artista-actual").textContent = c ? c.artista || "" : estado.alAire ? "" : "Pulsa “Salir al aire” para empezar";
+  const origen = $("#origen-actual");
+  origen.hidden = !c;
+  if (c) {
+    origen.textContent = c.fuente === "anuncio" ? "📢 Anuncio" : origenDe(c);
+    origen.className = `origen ${c.fuente ?? "rotacion"}`;
+  }
   const p = $("#pedida-actual");
-  p.hidden = !c?.pedidaPor;
-  p.textContent = c?.pedidaPor ? `Petición de ${c.pedidaPor}${c.dedicatoria ? ` · para ${c.dedicatoria}` : ""}` : "";
+  p.hidden = !c?.dedicatoria;
+  p.textContent = c?.dedicatoria ? `Para ${c.dedicatoria}` : "";
   if ("mediaSession" in navigator && c) {
     navigator.mediaSession.metadata = new MediaMetadata({ title: c.titulo, artist: c.artista, album: estado.servidor?.estacion });
   }
@@ -58,12 +94,20 @@ export function pintarPrograma(): void {
   const el = $("#programa-actual");
   el.textContent = p ? `${p.nombre} · ${horario(p)}` : "Rotación general";
   el.classList.toggle("general", !p);
+  // El que sigue en la programación de hoy.
+  const hoy = estado.programasHoy;
+  const i = hoy.findIndex((x) => x.activo);
+  const siguiente = i >= 0 ? hoy[i + 1] : hoy.find((x) => x.inicio > (p?.inicio ?? horaDe(new Date()).slice(0, 5)));
+  $("#programa-siguiente").textContent = siguiente ? `Después: ${siguiente.nombre} · ${siguiente.inicio}` : "";
 }
 
 export function pintarProgramacion(r: ResumenProgramacion): void {
+  estado.zona = r.zonaHoraria;
+  estado.programasHoy = r.hoy;
+  pintarPrograma();
   const avisos = r.avisos.map((a) => h("li", {}, a));
   if (!r.existe) {
-    avisos.unshift(h("li", { class: "info" }, "Sin programación: suena toda la fonoteca. Copia programacion.ejemplo.json como programacion.json y edítalo."));
+    avisos.unshift(h("li", { class: "info" }, "Sin programación: suena toda la fonoteca. Crea tus programas en «Editar programación»."));
   }
   $("#programacion-avisos").replaceChildren(...avisos);
   const ol = $("#programacion");
@@ -76,7 +120,7 @@ export function pintarProgramacion(r: ResumenProgramacion): void {
       h("li", { class: p.activo ? "activo" : "", title: p.descripcion },
         h("div", { class: "info" },
           h("div", { class: "t" }, p.nombre),
-          h("div", { class: "a" }, `${p.canciones} canciones${p.descripcion ? ` · ${p.descripcion}` : ""}`),
+          h("div", { class: "a" }, `${p.canciones === 1 ? "1 canción" : `${p.canciones} canciones`}${p.descripcion ? ` · ${p.descripcion}` : ""}`),
         ),
         h("span", { class: "horario" }, horario(p)),
       ),
@@ -84,32 +128,117 @@ export function pintarProgramacion(r: ResumenProgramacion): void {
   );
 }
 
-export function pintarCola(): void {
-  const ol = $("#cola");
-  const { cola } = estado.emision;
-  if (!cola.length) {
-    ol.replaceChildren(h("li", { class: "vacio" }, "La fila está vacía"));
-    return;
-  }
-  ol.replaceChildren(
-    ...cola.map((c, i) =>
-      h("li", {},
-        h("div", { class: "info" },
-          h("div", { class: "t" }, c.titulo),
-          h("div", { class: "a" }, c.artista),
-          c.pedidaPor ? h("div", { class: "peticion" }, `Pedida por ${c.pedidaPor}`) : null,
-        ),
-        i > 0 ? h("button", { class: "mini sec", title: "Subir", onclick: () => editarCola({ accion: "mover", uid: c.uid, d: -1 }) }, "↑") : null,
-        h("button", { class: "mini peligro", title: "Quitar", onclick: () => editarCola({ accion: "quitar", uid: c.uid }) }, "✕"),
-      ),
-    ),
+// ---------------------------------------------------------------- Lista de emisión
+
+/** Celdas de hora de lo que sigue, para actualizar la estimación cada segundo sin repintar la tabla. */
+let horasEstimadas: Array<{ celda: HTMLTableCellElement; uid: number }> = [];
+
+/** Lo que sonó (atenuado), lo que suena y lo que sigue, con hora real o estimada y duración. */
+export function pintarLista(): void {
+  const { actual, cola, historial } = estado.emision;
+  pedirDuraciones([...(actual ? [actual.url] : []), ...cola.map((c) => c.url)], () => {
+    clearTimeout(repintarPronto);
+    repintarPronto = setTimeout(pintarLista, 200);
+  });
+  const sonaron = historial.slice(0, 5).reverse();
+  horasEstimadas = [];
+  let n = 0;
+  const fila = (c: ItemCola, clase: string, hora: HTMLTableCellElement, acciones: HTMLElement[] = []) => {
+    const d = duracion(c.url);
+    // Solo se marca el origen cuando no es rotación normal (petición, puesta en cabina o anuncio).
+    const origen = c.fuente && c.fuente !== "rotacion" ? h("span", { class: `etiqueta-origen ${c.fuente}`, title: origenDe(c) }, ORIGEN[c.fuente]) : null;
+    return h("tr", { class: `${clase} fuente-${c.fuente ?? "rotacion"}`, title: origenDe(c) },
+      h("td", { class: "num pos" }, ++n),
+      hora,
+      h("td", { class: "t" }, origen, c.titulo),
+      h("td", { class: "a" }, c.artista),
+      h("td", { class: "num" }, d ? mmss(d) : "—"),
+      h("td", { class: "acciones" }, ...acciones),
+    );
+  };
+  const filas = [
+    ...sonaron.map((c) => fila(c, "sono", h("td", { class: "hora" }, c.sonoEn ? horaDe(new Date(c.sonoEn)) : ""))),
+    ...(actual ? [fila(actual, "al-aire", h("td", { class: "hora" }, actual.sonoEn ? horaDe(new Date(actual.sonoEn)) : ""))] : []),
+    ...cola.map((c, i) => {
+      const celda = h("td", { class: "hora estimada" });
+      horasEstimadas.push({ celda, uid: c.uid });
+      return fila(c, i === 0 ? "siguiente" : "", celda, [
+        i > 0 ? h("button", { class: "mini sec", title: "Subir", "aria-label": `Subir ${c.titulo}`, onclick: () => editarCola({ accion: "mover", uid: c.uid, d: -1 }) }, "↑") : h("span", {}),
+        h("button", { class: "mini peligro", title: "Quitar de la fila", "aria-label": `Quitar ${c.titulo}`, onclick: () => editarCola({ accion: "quitar", uid: c.uid }) }, "✕"),
+      ]);
+    }),
+  ];
+  $("#lista-emision").replaceChildren(
+    ...(filas.length ? filas : [h("tr", {}, h("td", { colspan: 6, class: "vacio" }, ...filaVacia()))]),
   );
+  $("#siguiente-actual").textContent = nombreCorto(cola[0]);
+  $("#anterior-actual").textContent = nombreCorto(historial[0]);
+  // Que lo que suena quede a la vista aunque haya historial arriba.
+  document.querySelector("#lista-emision tr.al-aire")?.scrollIntoView({ block: "nearest", container: "nearest" } as ScrollIntoViewOptions);
+  actualizarHoras();
+}
+let repintarPronto: ReturnType<typeof setTimeout> | undefined;
+
+/** Qué decir cuando no hay nada en la lista: si falta la música, cómo elegirla. */
+function filaVacia(): Array<Node | string> {
+  if (estado.servidor && !estado.servidor.totalCanciones) {
+    return [
+      "No hay canciones. ",
+      h("button", { class: "mini", onclick: () => acciones.elegirCarpeta("musica") }, "Elegir la carpeta de música…"),
+    ];
+  }
+  return ["La fila está vacía. Pulsa “Salir al aire” para empezar."];
 }
 
-export function pintarHistorial(): void {
-  $("#historial").replaceChildren(
-    ...estado.emision.historial.map((c) => h("li", {}, h("div", { class: "info" }, h("div", { class: "t" }, nombreCancion(c))))),
+/** Recalcula a qué hora sale cada cosa de la fila: ahora + lo que le falta a la actual + lo de antes. */
+export function actualizarHoras(): void {
+  let t = Date.now() + restanteActual() * 1000;
+  let conocida = true;
+  for (const { celda, uid } of horasEstimadas) {
+    const c = estado.emision.cola.find((x) => x.uid === uid);
+    celda.textContent = conocida ? horaDe(new Date(t)) : "—";
+    const d = c ? duracion(c.url) : undefined;
+    if (d === undefined) conocida = false;
+    else t += d * 1000;
+  }
+  const n = estado.emision.cola.length;
+  $("#lista-resumen").textContent = n ? `${n} en fila${conocida ? ` · termina ≈ ${horaDe(new Date(t)).slice(0, 5)}` : ""}` : "";
+}
+
+// ---------------------------------------------------------------- Clima
+
+/** Temperatura, humedad y viento junto al reloj. Sin ciudad configurada, un botón para ponerla. */
+export function pintarClima(c: ClimaActual | null): void {
+  const caja = $("#clima");
+  if (!c) {
+    $("#clima-icono").textContent = "🌡️";
+    $("#clima-temp").textContent = "--°";
+    $("#clima-detalle").replaceChildren(h("button", { class: "mini sec", onclick: () => acciones.abrirConfiguracion() }, "Poner ciudad…"));
+    caja.title = "Configura la ciudad de la estación para ver el clima";
+    return;
+  }
+  $("#clima-icono").textContent = c.icono;
+  $("#clima-temp").textContent = `${c.temperatura}°`;
+  $("#clima-detalle").replaceChildren(
+    h("span", { title: "Humedad" }, `💧 ${c.humedad}%`),
+    h("span", { title: "Viento" }, `🌬️ ${c.viento} km/h`),
   );
+  const hora = new Date(c.actualizado).toLocaleTimeString("es-MX", { timeZone: estado.zona, hour: "numeric", minute: "2-digit" });
+  caja.title = `${c.lugar}${c.descripcion ? ` · ${c.descripcion}` : ""} · actualizado a las ${hora}`;
+}
+
+// ---------------------------------------------------------------- Reloj
+
+export function iniciarReloj(): void {
+  const pintar = () => {
+    const ahora = new Date();
+    $("#reloj-hora").textContent = horaDe(ahora);
+    $("#reloj-dia").textContent = ahora.toLocaleDateString("es-MX", { timeZone: estado.zona, weekday: "long" });
+    $("#reloj-fecha").textContent = ahora.toLocaleDateString("es-MX", { timeZone: estado.zona, day: "numeric", month: "long", year: "numeric" });
+    actualizarHoras();
+  };
+  pintar();
+  setInterval(pintar, 1000);
 }
 
 export function pintarResultados(): void {
@@ -124,12 +253,51 @@ export function pintarResultados(): void {
     ...lista.slice(0, 60).map((c) =>
       h("li", {},
         h("div", { class: "info" }, h("div", { class: "t" }, c.titulo), h("div", { class: "a" }, c.artista)),
-        h("button", { class: "mini", onclick: () => editarCola({ accion: "agregar", id: c.id, alFrente: true }) }, "Siguiente"),
-        h("button", { class: "mini sec", onclick: () => editarCola({ accion: "agregar", id: c.id }) }, "+ Fila"),
+        h("button", { class: "mini", title: "Ponerla como la siguiente", "aria-label": `Poner ${c.titulo} como la siguiente`, onclick: () => editarCola({ accion: "agregar", id: c.id, alFrente: true }) }, "Sig."),
+        h("button", { class: "mini sec", title: "Agregar al final de la fila", "aria-label": `Agregar ${c.titulo} a la fila`, onclick: () => editarCola({ accion: "agregar", id: c.id }) }, "+"),
       ),
     ),
   );
 }
+
+// ---------------------------------------------------------------- Cartuchos (cortinillas a un clic)
+
+const COLORES_CARTUCHO = ["#9fd6a0", "#f5a3a3", "#f7e08a", "#8fd0e8", "#c9aeea", "#f5b77a", "#9fe0c9", "#eaa6cb", "#b8c6f0", "#d6e68a"];
+
+/** Una botonera con las cortinillas: un clic la pone al aire encima de la música. */
+export function pintarCartuchos(): void {
+  const cont = $("#cartuchos");
+  const jingles = estado.jingles;
+  if (!jingles.length) {
+    cont.replaceChildren(
+      h("p", { class: "vacio" },
+        "Sin cortinillas. ",
+        h("button", { class: "mini", onclick: () => acciones.elegirCarpeta("jingles") }, "Elegir carpeta…"),
+      ),
+    );
+    return;
+  }
+  pedirDuraciones(jingles.map((j) => j.url), () => {
+    clearTimeout(repintarCartuchos);
+    repintarCartuchos = setTimeout(pintarCartuchos, 200);
+  });
+  cont.replaceChildren(
+    ...jingles.map((j, i) => {
+      const d = duracion(j.url);
+      return h("button", {
+        class: "cartucho",
+        style: `background:${COLORES_CARTUCHO[i % COLORES_CARTUCHO.length]}`,
+        "data-url": j.url,
+        title: `${j.artista ? `${j.artista} - ` : ""}${j.titulo} (clic para tocar; otro clic para cortar)`,
+        onclick: () => acciones.tocarCartucho(j),
+      },
+        h("span", { class: "nombre" }, j.titulo),
+        h("span", { class: "dur" }, d ? mmss(d) : ""),
+      );
+    }),
+  );
+}
+let repintarCartuchos: ReturnType<typeof setTimeout> | undefined;
 
 // "Revisar" también muestra los que se están analizando.
 const enPestana = (m: Mensaje, filtro: EstadoEditable) =>
@@ -144,6 +312,13 @@ export function pintarMensajes(): void {
     const cuenta = b.querySelector("span");
     if (cuenta) cuenta.textContent = n ? String(n) : "";
   }
+  // En la pestaña "Mensajes" del panel lateral: cuántos esperan (por leer + por revisar).
+  const porLeer = todos.filter((m) => enPestana(m, "aprobado")).length;
+  const porRevisar = todos.filter((m) => enPestana(m, "pendiente")).length;
+  const insignia = $("#cuenta-mensajes");
+  insignia.textContent = porLeer + porRevisar ? String(porLeer + porRevisar) : "";
+  insignia.classList.toggle("alerta", porRevisar > 0);
+  insignia.title = porRevisar ? `${porRevisar} por revisar` : "";
   const visibles = todos
     .filter((m) => enPestana(m, estado.filtro))
     .sort((a, b) => (estado.filtro === "aprobado" ? a.recibido.localeCompare(b.recibido) : b.recibido.localeCompare(a.recibido)));

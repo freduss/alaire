@@ -1,4 +1,6 @@
-// Configuración leída del archivo .env, en un solo lugar.
+// Configuración en un solo lugar. Los valores salen del .env y se pueden cambiar desde el panel
+// (apartado Configuración, ver configuracion.ts): por eso no es `as const` y hay que leerlos en cada uso,
+// no copiarlos a constantes al cargar el módulo. Los objetos anidados se modifican en su lugar.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -11,12 +13,13 @@ function entero(valor: string | undefined, porDefecto: number): number {
   return valor && Number.isInteger(n) && n >= 0 ? n : porDefecto;
 }
 
-function proveedorIa(): "claude" | "gemini" {
+export type Proveedor = "claude" | "gemini";
+
+function proveedorDelEnv(): Proveedor | "" {
   const elegido = (env.PROVEEDOR_IA || "").trim().toLowerCase();
   if (elegido === "claude" || elegido === "gemini") return elegido;
   if (elegido) console.warn(`[config] PROVEEDOR_IA="${env.PROVEEDOR_IA}" no se reconoce; usa "claude" o "gemini".`);
-  if (!env.ANTHROPIC_API_KEY && !env.ANTHROPIC_AUTH_TOKEN && env.GEMINI_API_KEY) return "gemini";
-  return "claude";
+  return "";
 }
 
 export const config = {
@@ -28,6 +31,8 @@ export const config = {
 
   carpetaMusica: env.CARPETA_MUSICA || null,
   carpetaJingles: env.CARPETA_JINGLES || null,
+  /** Spots de la pauta comercial (los anuncios de las campañas salen de aquí). */
+  carpetaAnuncios: env.CARPETA_ANUNCIOS || null,
 
   puertoPanel: Number(env.PUERTO_PANEL || 3000),
   puertoWebhook: Number(env.PUERTO_WEBHOOK || 3001),
@@ -41,7 +46,15 @@ export const config = {
    * Qué IA modera y escribe: "claude" o "gemini". Si no se indica, se usa Claude cuando hay clave de
    * Anthropic y, si no, Gemini cuando hay clave de Google.
    */
-  proveedorIa: proveedorIa(),
+  /** "" = automático (ver `proveedorIa`). */
+  proveedorElegido: proveedorDelEnv(),
+  /** El proveedor en uso: el elegido o, en automático, Claude si hay clave de Anthropic y si no Gemini si hay clave de Google. */
+  get proveedorIa(): Proveedor {
+    if (this.proveedorElegido) return this.proveedorElegido;
+    if (!this.anthropicKey && !env.ANTHROPIC_AUTH_TOKEN && this.gemini.apiKey) return "gemini";
+    return "claude";
+  },
+  anthropicKey: env.ANTHROPIC_API_KEY || "",
   modeloClaude: env.MODELO_CLAUDE || "claude-opus-5-5",
   /** Gemini (Google AI Studio). La capa gratuita sirve para pruebas. */
   gemini: {
@@ -49,7 +62,12 @@ export const config = {
     modelo: env.MODELO_GEMINI || "gemini-flash-lite-latest",
     /** Voz natural del locutor generada por Gemini. Si falla o se acaba la cuota, el panel usa la voz del navegador. */
     voz: {
-      activa: Boolean(env.GEMINI_API_KEY) && env.VOZ_GEMINI !== "false",
+      /** Se puede apagar aunque haya clave de Gemini. */
+      encendida: env.VOZ_GEMINI !== "false",
+      /** Hay voz natural: encendida y con clave de Gemini. */
+      get activa(): boolean {
+        return this.encendida && Boolean(config.gemini.apiKey);
+      },
       modelo: env.MODELO_VOZ_GEMINI || "gemini-3.8-flash-lite-tts",
       /** Voces de Gemini: Puck, Charon, Fenrir, Orus, Kore, Aoede… */
       voz: env.VOZ_GEMINI_NOMBRE || "Puck",
@@ -58,6 +76,14 @@ export const config = {
   },
   /** Si Claude tarda más que esto en escribir un guion, el locutor usa una plantilla. */
   limiteGuionMs: 15_000,
+
+  /** Ciudad de la estación para el clima (Open-Meteo). Las coordenadas se buscan a partir del nombre. */
+  clima: {
+    ciudad: env.CIUDAD_CLIMA || "",
+    latitud: null as number | null,
+    longitud: null as number | null,
+    lugar: "",
+  },
 
   /** Dónde escuchar la estación; se menciona al avisar que suena una petición (opcional). */
   sitioWeb: env.SITIO_ESTACION || "",
@@ -85,8 +111,16 @@ export const config = {
   archivos: {
     mensajes: path.join(raiz, "data", "mensajes.json"),
     emision: path.join(raiz, "data", "emision.json"),
+    /** Campañas y tandas de la pauta comercial (tienen datos de clientes: no se suben al repositorio). */
+    pauta: path.join(raiz, "data", "pauta.json"),
+    /** Carpetas elegidas desde el panel (mandan sobre las del .env). */
+    carpetas: path.join(raiz, "data", "carpetas.json"),
+    /** Un archivo por día con lo que salió al aire. */
+    bitacora: path.join(raiz, "data", "bitacora"),
     /** Horario de programas. Lo edita la estación; ver programacion.ejemplo.json. */
     programacion: env.PROGRAMACION ? path.resolve(env.PROGRAMACION) : path.join(raiz, "programacion.json"),
+    /** Lo que se cambia desde el apartado Configuración del panel (manda sobre el .env). Tiene claves: no se sube. */
+    configuracion: path.join(raiz, "data", "configuracion.json"),
     publico: path.join(raiz, "public"),
   },
-} as const;
+};

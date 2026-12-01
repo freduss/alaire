@@ -3,7 +3,17 @@
 import fs from "node:fs/promises";
 import { z } from "zod";
 import { normalizar, type Biblioteca } from "./biblioteca.ts";
-import { DIAS, type Cancion, type Dia, type ProgramaInfo, type ResumenProgramacion } from "./tipos.ts";
+import path from "node:path";
+import {
+  DIAS,
+  type Cancion,
+  type Dia,
+  type EditorProgramacion,
+  type ProgramacionEditable,
+  type ProgramaInfo,
+  type ResumenProgramacion,
+  type RevisionProgramacion,
+} from "./tipos.ts";
 
 // ---------------------------------------------------------------- Formato del archivo
 
@@ -15,7 +25,7 @@ const EsquemaPrograma = z
   .object({
     nombre: z.string().trim().min(1, "falta el nombre"),
     descripcion: z.string().default(""),
-    dias: z.array(z.enum(DIAS)).min(1).default([...DIAS]),
+    dias: z.array(z.enum(DIAS)).min(1, "elige al menos un día").default([...DIAS]),
     inicio: Hora,
     fin: Hora,
     /** Subcarpetas de CARPETA_MUSICA, por ejemplo "Rancheras" o "Banda/Clásicos". */
@@ -28,11 +38,16 @@ const EsquemaPrograma = z
 const EsquemaProgramacion = z.object({
   zonaHoraria: z.string().default("America/Mexico_City"),
   /** Cuántas canciones deben pasar antes de repetir artista. */
-  separacionArtista: z.number().int().min(0).max(20).default(3),
+  separacionArtista: z
+    .number("debe ser un número")
+    .int("debe ser un número entero")
+    .min(0, "debe ser de 0 a 20")
+    .max(20, "debe ser de 0 a 20")
+    .default(3),
   /** El locutor da la hora e identifica la estación al empezar cada hora. */
   identificarCadaHora: z.boolean().default(true),
   programas: z.array(EsquemaPrograma).default([]),
-});
+}) satisfies z.ZodType<ProgramacionEditable>;
 
 type Programa = z.infer<typeof EsquemaPrograma>;
 type Configuracion = z.infer<typeof EsquemaProgramacion>;
@@ -104,6 +119,132 @@ function cancionesDe(p: Programa, todas: Cancion[]): Cancion[] {
   });
 }
 
+// ---------------------------------------------------------------- Programas encimados
+
+const MIN_DIA = 24 * 60;
+const MIN_SEMANA = 7 * MIN_DIA;
+const NOMBRE_DIA: Record<Dia, string> = { dom: "dom", lun: "lun", mar: "mar", mie: "mié", jue: "jue", vie: "vie", sab: "sáb" };
+const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+
+/** Tramos de la semana en que suena el programa, en minutos desde el domingo 00:00. */
+function tramos(p: Programa): Array<[number, number]> {
+  const inicio = aMinutos(p.inicio);
+  const fin = aMinutos(p.fin);
+  const salida: Array<[number, number]> = [];
+  for (const dia of p.dias) {
+    const a = DIAS.indexOf(dia) * MIN_DIA + inicio;
+    const b = DIAS.indexOf(dia) * MIN_DIA + (inicio < fin ? fin : MIN_DIA + fin);
+    // El del sábado que cruza la medianoche sigue el domingo.
+    if (b <= MIN_SEMANA) salida.push([a, b]);
+    else salida.push([a, MIN_SEMANA], [0, b - MIN_SEMANA]);
+  }
+  return salida;
+}
+
+/** Avisa de cada par de programas que se enciman: "lun, mar 10:00–11:00". */
+function encimados(programas: Programa[]): string[] {
+  const avisos: string[] = [];
+  const todos = programas.map(tramos);
+  for (let i = 0; i < programas.length; i++) {
+    for (let j = i + 1; j < programas.length; j++) {
+      // Horario encimado → días en que pasa.
+      const grupos = new Map<string, string[]>();
+      for (const [a1, b1] of todos[i]!) {
+        for (const [a2, b2] of todos[j]!) {
+          let desde = Math.max(a1, a2);
+          const hasta = Math.min(b1, b2);
+          // Se parte por día para decir "lun 23:00–24:00" y "mar 00:00–01:00".
+          while (desde < hasta) {
+            const dia = Math.floor(desde / MIN_DIA);
+            const corte = Math.min(hasta, (dia + 1) * MIN_DIA);
+            const clave = `${hhmm(desde - dia * MIN_DIA)}–${hhmm(corte - dia * MIN_DIA)}`;
+            grupos.set(clave, [...(grupos.get(clave) ?? []), NOMBRE_DIA[DIAS[dia]!]]);
+            desde = corte;
+          }
+        }
+      }
+      if (!grupos.size) continue;
+      const cuando = [...grupos].map(([horario, dias]) => `${dias.join(", ")} ${horario}`).join("; ");
+      const [a, b] = [programas[i]!.nombre, programas[j]!.nombre];
+      avisos.push(`"${a}" y "${b}" se enciman (${cuando}). Suena "${a}", que está más arriba en la lista.`);
+    }
+  }
+  return avisos;
+}
+
+// ---------------------------------------------------------------- Revisión de lo que manda el editor
+
+const CAMPOS: Record<string, string> = {
+  nombre: "nombre",
+  descripcion: "descripción",
+  dias: "días",
+  inicio: "hora de inicio",
+  fin: "hora de fin",
+  carpetas: "carpetas",
+  artistas: "artistas",
+  zonaHoraria: "zona horaria",
+  separacionArtista: "canciones antes de repetir artista",
+  identificarCadaHora: "dar la hora",
+};
+
+/** "Programa 2 (Cumbia y Sabor) → hora de inicio: usa el formato…" */
+function describirProblema(issue: z.core.$ZodIssue, datos: unknown): string {
+  const [raiz, indice, campo] = issue.path;
+  if (raiz === "programas" && typeof indice === "number") {
+    const nombre = (datos as { programas?: Array<{ nombre?: unknown }> }).programas?.[indice]?.nombre;
+    const quien = `Programa ${indice + 1}${typeof nombre === "string" && nombre.trim() ? ` (${nombre.trim()})` : ""}`;
+    return campo === undefined ? `${quien}: ${issue.message}` : `${quien} → ${CAMPOS[String(campo)] ?? String(campo)}: ${issue.message}`;
+  }
+  return raiz === undefined ? issue.message : `${CAMPOS[String(raiz)] ?? String(raiz)}: ${issue.message}`;
+}
+
+const zonaValida = (zona: string) => {
+  try {
+    new Intl.DateTimeFormat("es-MX", { timeZone: zona });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Valida una programación completa y cuenta las canciones de cada programa. Solo trae `config` si se puede guardar. */
+function revisar(datos: unknown, todas: Cancion[]): { revision: RevisionProgramacion; config?: Configuracion } {
+  const r = EsquemaProgramacion.safeParse(datos);
+  if (!r.success) {
+    return { revision: { ok: false, errores: r.error.issues.map((i) => describirProblema(i, datos)), avisos: [], canciones: [] } };
+  }
+  const config = r.data;
+  const errores: string[] = [];
+  if (!zonaValida(config.zonaHoraria)) errores.push(`Zona horaria desconocida: "${config.zonaHoraria}".`);
+  const nombres = new Set<string>();
+  for (const p of config.programas) {
+    const clave = normalizar(p.nombre);
+    if (nombres.has(clave)) errores.push(`Hay dos programas llamados "${p.nombre}"; ponles nombres distintos.`);
+    nombres.add(clave);
+  }
+  if (errores.length) return { revision: { ok: false, errores, avisos: [], canciones: [] } };
+
+  const avisos = encimados(config.programas);
+  if (todas.length) {
+    for (const p of config.programas) {
+      for (const carpeta of p.carpetas) {
+        if (!cancionesDe({ ...p, carpetas: [carpeta], artistas: [] }, todas).length) {
+          avisos.push(`"${p.nombre}": la carpeta "${carpeta}" no existe o no tiene canciones.`);
+        }
+      }
+      for (const artista of p.artistas) {
+        if (!cancionesDe({ ...p, carpetas: [], artistas: [artista] }, todas).length) {
+          avisos.push(`"${p.nombre}": no hay canciones de "${artista}".`);
+        }
+      }
+    }
+  }
+  return {
+    revision: { ok: true, errores: [], avisos, canciones: config.programas.map((p) => cancionesDe(p, todas).length) },
+    config,
+  };
+}
+
 // ---------------------------------------------------------------- Programador
 
 export interface ProgramaEnCurso {
@@ -122,8 +263,16 @@ export class Programador {
   #avisosMusica: string[] = [];
   #canciones = new Map<Programa, Cancion[]>();
 
+  #escrituras: Promise<unknown> = Promise.resolve();
+
   constructor(archivo: string) {
     this.archivo = archivo;
+  }
+
+  /** Copia de la versión anterior que se deja al guardar desde el panel (programacion.anterior.json). */
+  get respaldo(): string {
+    const { dir, name } = path.parse(this.archivo);
+    return path.join(dir, `${name}.anterior.json`);
   }
 
   get zonaHoraria(): string {
@@ -176,6 +325,39 @@ export class Programador {
     this.#avisosArchivo = avisos;
   }
 
+  /** La programación en uso, para abrirla en el editor del panel. */
+  editor(): EditorProgramacion {
+    return { archivo: this.archivo, existe: this.#existe, avisos: [...this.#avisosArchivo], datos: structuredClone(this.#config) };
+  }
+
+  /** Revisa lo que manda el editor sin guardarlo. */
+  revisar(datos: unknown, musica: Biblioteca): RevisionProgramacion {
+    return revisar(datos, musica.todas()).revision;
+  }
+
+  /**
+   * Guarda lo que manda el editor en programacion.json y lo pone en uso (luego hay que llamar a `indexar`).
+   * Si tiene errores no toca nada. La versión anterior se queda en programacion.anterior.json.
+   */
+  guardar(datos: unknown, musica: Biblioteca): Promise<RevisionProgramacion> {
+    const tarea = this.#escrituras.then(async () => {
+      const { revision, config } = revisar(datos, musica.todas());
+      if (!config) return revision;
+      await fs.mkdir(path.dirname(this.archivo), { recursive: true });
+      await fs.copyFile(this.archivo, this.respaldo).catch(() => {}); // si aún no existe, no hay nada que respaldar
+      // Se escribe aparte y luego se cambia de nombre, para no dejar el archivo a medias si algo falla.
+      const temporal = `${this.archivo}.tmp`;
+      await fs.writeFile(temporal, JSON.stringify(config, null, 2) + "\n");
+      await fs.rename(temporal, this.archivo);
+      this.#config = config;
+      this.#existe = true;
+      this.#avisosArchivo = [];
+      return revision;
+    });
+    this.#escrituras = tarea.catch(() => {});
+    return tarea;
+  }
+
   /** Calcula qué canciones le tocan a cada programa. Llamar después de escanear la fonoteca. */
   indexar(musica: Biblioteca): void {
     const todas = musica.todas();
@@ -199,6 +381,13 @@ export class Programador {
     const m = this.momento(fecha);
     const p = this.#config.programas.find((x) => alAire(x, m));
     return p ? { info: this.#info(p), canciones: this.#canciones.get(p) ?? [] } : null;
+  }
+
+  /** Identifica qué música lleva el programa en curso, para saber si cambió al editar la programación. */
+  musicaEnCurso(fecha: Date): string {
+    const m = this.momento(fecha);
+    const p = this.#config.programas.find((x) => alAire(x, m));
+    return p ? JSON.stringify([p.nombre, p.carpetas, p.artistas]) : "";
   }
 
   resumen(fecha: Date): ResumenProgramacion {

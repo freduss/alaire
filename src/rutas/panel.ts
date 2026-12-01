@@ -1,6 +1,9 @@
 // API del panel de cabina. Solo escucha en 127.0.0.1: nadie de fuera puede controlarlo.
 import express, { type Express } from "express";
 import type { Cabina } from "../cabina.ts";
+import type { Biblioteca } from "../biblioteca.ts";
+import { aCsv, NOMBRE_TIPO } from "../bitacora.ts";
+import { explorar } from "../carpetas.ts";
 import { config } from "../config.ts";
 import { protegerPanel } from "./proteccion.ts";
 import {
@@ -8,6 +11,7 @@ import {
   type CancionBreve,
   type CancionPresentada,
   type EstadoEditable,
+  type FuenteItem,
   type PeticionGuion,
   type TipoIntervencion,
 } from "../tipos.ts";
@@ -16,6 +20,30 @@ type Cuerpo = Record<string, unknown>;
 
 const texto = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
 const esTipo = (v: unknown): v is TipoIntervencion => v === "apertura" || v === "transicion" || v === "mensaje";
+const NOMBRE_FUENTE: Record<FuenteItem, string> = { rotacion: "Rotación", operador: "Cabina", peticion: "Petición", anuncio: "Pauta" };
+
+/** Sirve los archivos de una fonoteca; si se cambia su carpeta desde el panel, sirve la nueva. */
+function servirCarpeta(biblioteca: Biblioteca): express.RequestHandler {
+  let carpeta: string | null = null;
+  let estatico: express.RequestHandler | null = null;
+  return (req, res, next) => {
+    if (biblioteca.carpeta !== carpeta) {
+      carpeta = biblioteca.carpeta;
+      estatico = carpeta ? express.static(carpeta, { fallthrough: false }) : null;
+    }
+    if (!estatico) {
+      res.sendStatus(404);
+      return;
+    }
+    estatico(req, res, next);
+  };
+}
+
+/** Manda un CSV como descarga. */
+function descargar(res: express.Response, archivo: string, csv: string): void {
+  res.type("text/csv; charset=utf-8").attachment(archivo).send(csv);
+}
+
 const esEstadoEditable = (v: unknown): v is EstadoEditable => ESTADOS_EDITABLES.includes(v as EstadoEditable);
 
 function cancionDesde(v: unknown): CancionPresentada | null {
@@ -42,8 +70,9 @@ export function crearPanel(cabina: Cabina): Express {
   app.use(protegerPanel(config.puertoPanel));
   app.use(express.json({ limit: "100kb" }));
   app.use(express.static(config.archivos.publico));
-  if (musica.carpeta) app.use("/musica", express.static(musica.carpeta, { fallthrough: false }));
-  if (jingles.carpeta) app.use("/jingles", express.static(jingles.carpeta, { fallthrough: false }));
+  app.use("/musica", servirCarpeta(musica));
+  app.use("/jingles", servirCarpeta(jingles));
+  app.use("/anuncios", servirCarpeta(cabina.anuncios));
 
   const cuerpo = (req: express.Request): Cuerpo => (req.body && typeof req.body === "object" ? req.body : {});
 
@@ -67,11 +96,125 @@ export function crearPanel(cabina: Cabina): Express {
     if (moderacion === "auto" || moderacion === "manual") cabina.cambiarModeracion(moderacion);
     res.json({ moderacion: cabina.moderacion });
   });
+  // Carpetas de música, cortinillas y anuncios (se eligen desde la pestaña Ajustes de la cabina).
+  // Apartado Configuración. Las claves nunca se mandan al navegador (ver configuracion.ts).
+  app.get("/api/configuracion", (_req, res) => {
+    res.json(cabina.configuracion.vista());
+  });
+  app.post("/api/configuracion", async (req, res) => {
+    const { seccion, valores } = cuerpo(req);
+    const r = await cabina.configuracion.guardar(seccion, valores);
+    // Si cambió la ciudad, el clima se vuelve a consultar (llega al panel por SSE).
+    if (r.ok && seccion === "estacion") void cabina.clima.actualizar();
+    res.json(r);
+  });
+  app.get("/api/clima", (_req, res) => {
+    res.json(cabina.clima.actual);
+  });
+  app.post("/api/configuracion/restablecer", (req, res) => {
+    const { seccion } = cuerpo(req);
+    const r = cabina.configuracion.restablecer(seccion);
+    if (r.ok && seccion === "estacion") void cabina.clima.actualizar();
+    res.json(r);
+  });
+  app.post("/api/configuracion/probar", async (req, res) => {
+    res.json(await cabina.probar(cuerpo(req).que));
+  });
+  app.get("/api/carpetas", (_req, res) => {
+    res.json(cabina.carpetas());
+  });
+  app.post("/api/carpetas", async (req, res) => {
+    const { tipo, ruta } = cuerpo(req);
+    res.json(await cabina.cambiarCarpeta(tipo, ruta));
+  });
+  // ?ruta=… (sin ruta: las unidades). Solo nombres de carpetas, para el explorador del panel.
+  app.get("/api/explorar", async (req, res) => {
+    const r = await explorar(typeof req.query.ruta === "string" ? req.query.ruta : undefined);
+    res.status("error" in r ? 400 : 200).json(r);
+  });
   app.get("/api/programacion", (_req, res) => {
     res.json(cabina.programacion());
   });
+  // Apartado Programación del panel: abrir, revisar mientras se edita y guardar en programacion.json.
+  // Revisar y guardar responden 200 aunque haya errores: el panel los muestra (`ok: false`).
+  app.get("/api/programacion/editor", (_req, res) => {
+    res.json(cabina.editorProgramacion());
+  });
+  app.post("/api/programacion/revisar", (req, res) => {
+    res.json(cabina.revisarProgramacion(cuerpo(req)));
+  });
+  app.post("/api/programacion/guardar", async (req, res) => {
+    try {
+      res.json(await cabina.guardarProgramacion(cuerpo(req)));
+    } catch (err) {
+      console.error("[programacion] No se pudo guardar:", (err as Error).message);
+      res.status(500).json({ error: `No se pudo guardar: ${(err as Error).message}` });
+    }
+  });
   app.get("/api/eventos", (req, res) => {
     eventos.conectar(req, res);
+  });
+
+  // ---------------------------------------------------------------- Bitácora de emisión
+
+  // ?fecha=AAAA-MM-DD (sin fecha: hoy, en la zona de la estación).
+  app.get("/api/bitacora", async (req, res) => {
+    res.json(await cabina.bitacoraDe(req.query.fecha));
+  });
+  app.get("/api/bitacora.csv", async (req, res) => {
+    const { fecha, entradas } = await cabina.bitacoraDe(req.query.fecha);
+    const csv = aCsv(
+      ["Fecha", "Hora", "Tipo", "Título", "Artista o cliente", "Programa", "Origen", "Pedida por", "Archivo", "Lo que dijo el locutor"],
+      entradas.map((e) => [fecha, e.hora, NOMBRE_TIPO[e.tipo], e.titulo, e.artista, e.programa ?? "", e.fuente ? NOMBRE_FUENTE[e.fuente] : "", e.pedidaPor ?? "", e.archivo ?? "", e.texto ?? ""]),
+    );
+    descargar(res, `bitacora-${fecha}.csv`, csv);
+  });
+
+  // ---------------------------------------------------------------- Pauta comercial
+
+  app.get("/api/pauta", (_req, res) => {
+    res.json(cabina.estadoPauta());
+  });
+  // Crea (sin id) o reemplaza una campaña. Con errores responde 200 y ok: false para que el panel los muestre.
+  app.post("/api/pauta/campana", (req, res) => {
+    res.json(cabina.guardarCampana(cuerpo(req)));
+  });
+  app.post("/api/pauta/campana/borrar", (req, res) => {
+    res.json(cabina.borrarCampana(cuerpo(req).id));
+  });
+  app.post("/api/pauta/ajustes", (req, res) => {
+    res.json(cabina.ajustarPauta(cuerpo(req)));
+  });
+  // ?desde=AAAA-MM-DD&hasta=AAAA-MM-DD&cliente=… (cliente opcional).
+  app.get("/api/pauta/reporte", async (req, res) => {
+    const r = await cabina.reportePauta(req.query.desde, req.query.hasta, req.query.cliente);
+    res.status("error" in r ? 400 : 200).json(r);
+  });
+  // Lo mismo en CSV: ?detalle=1 da cada emisión; si no, el resumen por día.
+  app.get("/api/pauta/reporte.csv", async (req, res) => {
+    const r = await cabina.reportePauta(req.query.desde, req.query.hasta, req.query.cliente);
+    if ("error" in r) {
+      res.status(400).type("text/plain").send(r.error);
+      return;
+    }
+    const cliente = typeof req.query.cliente === "string" && req.query.cliente ? `-${req.query.cliente.replace(/[^\p{L}\p{N}]+/gu, "_")}` : "";
+    if (req.query.detalle === "1") {
+      const nombres = new Map(r.filas.map((f) => [f.campanaId, f]));
+      descargar(
+        res,
+        `pauta-detalle${cliente}-${r.desde}-a-${r.hasta}.csv`,
+        aCsv(
+          ["Fecha", "Hora", "Cliente", "Campaña", "Archivo"],
+          r.emisiones.map((e) => [e.fecha, e.hora, nombres.get(e.campanaId!)?.cliente ?? e.artista, nombres.get(e.campanaId!)?.campana ?? e.titulo, e.archivo ?? ""]),
+        ),
+      );
+      return;
+    }
+    descargar(
+      res,
+      `pauta-resumen${cliente}-${r.desde}-a-${r.hasta}.csv`,
+      aCsv(["Fecha", "Cliente", "Campaña", "Programados", "Emitidos"], r.filas.map((f) => [f.fecha, f.cliente, f.campana, f.programados, f.emitidos])),
+    );
   });
 
   // ---------------------------------------------------------------- Mensajes

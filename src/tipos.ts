@@ -8,8 +8,8 @@ export interface Cancion {
   url: string;
 }
 
-/** Quién metió la canción a la fila. */
-export type FuenteItem = "rotacion" | "operador" | "peticion";
+/** Quién metió la canción a la fila. "anuncio": spot de una campaña de la pauta comercial. */
+export type FuenteItem = "rotacion" | "operador" | "peticion" | "anuncio";
 
 /** Una canción formada en la fila. `uid` distingue dos veces la misma canción. */
 export interface ItemCola extends Cancion {
@@ -24,6 +24,205 @@ export interface ItemCola extends Cancion {
   dedicatoria?: string;
   /** Cuándo empezó a sonar (ISO); solo en lo que ya sonó o está sonando. */
   sonoEn?: string;
+  /** Si es un anuncio: la campaña de la pauta (en `titulo` va el nombre de la campaña y en `artista` el cliente). */
+  campanaId?: string;
+}
+
+// ---------------------------------------------------------------- Clima (Open-Meteo)
+
+export interface ClimaActual {
+  /** °C, redondeada. */
+  temperatura: number;
+  /** % de humedad relativa. */
+  humedad: number;
+  /** km/h. */
+  viento: number;
+  /** "despejado", "con lluvia"…; puede ir vacío. */
+  descripcion: string;
+  icono: string;
+  /** Ciudad, estado y país. */
+  lugar: string;
+  /** Cuándo se consultó (ISO). */
+  actualizado: string;
+}
+
+// ---------------------------------------------------------------- Configuración (apartado del panel)
+
+export const SECCIONES_CONFIG = ["estacion", "ia", "voz", "whatsapp", "limites"] as const;
+export type SeccionConfig = (typeof SECCIONES_CONFIG)[number];
+
+/** Una clave o contraseña: el panel nunca recibe el valor, solo si está puesta y cómo termina. */
+export interface Secreto {
+  configurada: boolean;
+  /** Últimos caracteres ("…a1b2") para reconocerla; vacío si es muy corta. */
+  final: string;
+  desde: "panel" | "env" | null;
+}
+
+export interface VistaConfiguracion {
+  estacion: {
+    nombre: string;
+    lema: string;
+    locutor: string;
+    numeroCabina: string;
+    sitioWeb: string;
+    /** Ciudad para el clima, como la escribió el operador. */
+    ciudad: string;
+    /** Cómo la encontró el buscador ("Puebla, Puebla, México"); vacío si no hay. */
+    lugar: string;
+  };
+  ia: {
+    /** "" = automático. */
+    proveedor: "" | "claude" | "gemini";
+    enUso: "claude" | "gemini";
+    disponible: boolean;
+    anthropicKey: Secreto;
+    modeloClaude: string;
+    geminiKey: Secreto;
+    modeloGemini: string;
+  };
+  voz: { encendida: boolean; disponible: boolean; voz: string; estilo: string; modelo: string };
+  whatsapp: {
+    verifyToken: Secreto;
+    appSecret: Secreto;
+    token: Secreto;
+    phoneNumberId: string;
+    responder: boolean;
+    configurado: boolean;
+    puedeResponder: boolean;
+    /** Dónde escucha el webhook en esta PC (lo que se expone con el túnel). */
+    webhook: string;
+  };
+  limites: { mensajes: number; minutosEntrePeticiones: number; minutosRepetirCancion: number };
+  /** Secciones con cambios guardados en el panel; las demás salen del .env. */
+  desdePanel: SeccionConfig[];
+}
+
+export type RespuestaConfiguracion = { ok: true; configuracion: VistaConfiguracion } | { ok: false; errores: string[] };
+
+export interface ResultadoPrueba {
+  ok: boolean;
+  mensaje: string;
+}
+
+// ---------------------------------------------------------------- Carpetas (se eligen desde el panel)
+
+export const TIPOS_CARPETA = ["musica", "jingles", "anuncios"] as const;
+export type TipoCarpeta = (typeof TIPOS_CARPETA)[number];
+
+export interface InfoCarpeta {
+  tipo: TipoCarpeta;
+  ruta: string | null;
+  /** De dónde salió: elegida en el panel, del .env, o sin configurar. */
+  desde: "panel" | "env" | null;
+  /** Archivos de audio encontrados. */
+  archivos: number;
+  /** La del .env, para poder regresar a ella. */
+  rutaEnv: string | null;
+}
+
+/** Lo que muestra el explorador de carpetas del panel. Sin `ruta`: la lista de unidades (C:, D:…). */
+export interface ContenidoCarpeta {
+  ruta: string | null;
+  /** Carpeta de arriba; null si ya es la raíz de una unidad. */
+  padre: string | null;
+  carpetas: string[];
+  unidades: string[];
+  /** Carpeta del usuario, para empezar. */
+  inicio: string;
+}
+
+export type RespuestaCarpeta = { ok: true; carpetas: InfoCarpeta[] } | { ok: false; error: string };
+
+// ---------------------------------------------------------------- Bitácora de emisión
+
+export type TipoBitacora = "cancion" | "anuncio" | "locutor";
+
+/** Lo que salió al aire, en el orden en que salió. Se guarda un archivo por día (data/bitacora/AAAA-MM-DD.jsonl). */
+export interface EntradaBitacora {
+  /** Momento exacto (ISO). */
+  en: string;
+  /** Hora en la zona de la estación, "HH:MM:SS". */
+  hora: string;
+  tipo: TipoBitacora;
+  /** Título de la canción, nombre de la campaña o "Locutor". */
+  titulo: string;
+  /** Artista, cliente o vacío. */
+  artista: string;
+  /** Archivo relativo a su carpeta (canciones y anuncios). */
+  archivo?: string;
+  fuente?: FuenteItem;
+  programa?: string | null;
+  pedidaPor?: string;
+  campanaId?: string;
+  /** Lo que dijo el locutor. */
+  texto?: string;
+}
+
+export interface DiaBitacora {
+  /** "AAAA-MM-DD" en la zona de la estación. */
+  fecha: string;
+  entradas: EntradaBitacora[];
+}
+
+// ---------------------------------------------------------------- Pauta comercial
+
+/** Una campaña: los spots de un cliente, cuándo van y cuántas veces al día. */
+export interface Campana {
+  id: string;
+  cliente: string;
+  nombre: string;
+  /** Archivos de CARPETA_ANUNCIOS; si son varios, se van turnando. */
+  anuncios: string[];
+  /** Vigencia, "AAAA-MM-DD" (los dos días cuentan). */
+  desde: string;
+  hasta: string;
+  dias: Dia[];
+  /** Franja del día en que puede sonar, "HH:MM" (fin puede ser "24:00"; no cruza la medianoche). */
+  inicio: string;
+  fin: string;
+  impactosPorDia: number;
+  activa: boolean;
+}
+
+export interface AjustesPauta {
+  /** Minutos de cada hora en que va una tanda comercial (por ejemplo 15 y 45). */
+  minutosTanda: number[];
+  /** Máximo de anuncios en una tanda. */
+  maxPorTanda: number;
+}
+
+export interface EstadoPauta {
+  ajustes: AjustesPauta;
+  campanas: Campana[];
+  /** Archivos de CARPETA_ANUNCIOS. */
+  anuncios: Cancion[];
+  carpetaAnuncios: string | null;
+  /** Hoy en la zona de la estación, y cuántas veces salió hoy cada campaña (por id). */
+  fecha: string;
+  emitidosHoy: Record<string, number>;
+  /** Problemas de la pauta guardada (anuncios que ya no existen…). */
+  avisos: string[];
+}
+
+/** Resultado de guardar algo de la pauta: el estado nuevo o los errores. */
+export type RespuestaPauta = { ok: true; pauta: EstadoPauta } | { ok: false; errores: string[] };
+
+export interface FilaReportePauta {
+  fecha: string;
+  campanaId: string;
+  cliente: string;
+  campana: string;
+  programados: number;
+  emitidos: number;
+}
+
+export interface ReportePauta {
+  desde: string;
+  hasta: string;
+  filas: FilaReportePauta[];
+  /** Cada vez que salió un anuncio de las campañas del reporte, con su día ("AAAA-MM-DD"). */
+  emisiones: Array<EntradaBitacora & { fecha: string }>;
 }
 
 // ---------------------------------------------------------------- Programación
@@ -54,7 +253,49 @@ export interface ResumenProgramacion {
   hoy: Array<ProgramaInfo & { activo: boolean }>;
 }
 
-export type EstadoMensaje = "analizando" | "pendiente" | "aprobado" | "rechazado" | "leido";
+/** Un programa tal como se guarda en programacion.json (lo edita el apartado Programación del panel). */
+export interface ProgramaEditable {
+  nombre: string;
+  descripcion: string;
+  dias: Dia[];
+  /** "HH:MM" de 24 horas; `fin` puede ser "24:00" o menor que `inicio` (cruza la medianoche). */
+  inicio: string;
+  fin: string;
+  /** Subcarpetas de CARPETA_MUSICA. */
+  carpetas: string[];
+  /** Artistas, tal como aparecen en "Artista - Título.mp3". */
+  artistas: string[];
+}
+
+/** Todo programacion.json. Si dos programas se enciman, gana el que está primero en `programas`. */
+export interface ProgramacionEditable {
+  zonaHoraria: string;
+  separacionArtista: number;
+  identificarCadaHora: boolean;
+  programas: ProgramaEditable[];
+}
+
+/** Lo que el panel necesita para abrir el editor. */
+export interface EditorProgramacion {
+  archivo: string;
+  existe: boolean;
+  /** Problemas del archivo actual (por ejemplo, si se editó a mano y tiene errores). */
+  avisos: string[];
+  datos: ProgramacionEditable;
+}
+
+/** Resultado de revisar (o guardar) una programación desde el editor. */
+export interface RevisionProgramacion {
+  /** false si hay errores: no se puede guardar. */
+  ok: boolean;
+  errores: string[];
+  /** Se puede guardar, pero conviene revisarlo (programas encimados, carpetas sin canciones…). */
+  avisos: string[];
+  /** Canciones de la fonoteca que le tocan a cada programa, en el mismo orden. Vacío si hay errores. */
+  canciones: number[];
+}
+
+export type EstadoMensaje ="analizando" | "pendiente" | "aprobado" | "rechazado" | "leido";
 /** Estados que el operador puede poner a mano. */
 export const ESTADOS_EDITABLES = ["pendiente", "aprobado", "rechazado", "leido"] as const satisfies readonly EstadoMensaje[];
 export type EstadoEditable = (typeof ESTADOS_EDITABLES)[number];
@@ -198,6 +439,7 @@ export interface EstadoServidor {
   carpetaMusica: string | null;
   totalCanciones: number;
   totalJingles: number;
+  totalAnuncios: number;
   moderacion: Moderacion;
 }
 
@@ -211,4 +453,5 @@ export interface MapaEventos {
   mensaje: Mensaje;
   emision: FotoEmision;
   config: ConfigCabina;
+  clima: ClimaActual | null;
 }

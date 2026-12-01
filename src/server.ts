@@ -1,4 +1,4 @@
-// Locutor virtual para estaciones de radio.
+// AlAire: software de radio con locutor virtual.
 // Dos servidores:
 //   - Panel de cabina en 127.0.0.1:PUERTO_PANEL (solo esta PC). Aquí suena la música y la voz.
 //   - Webhook de WhatsApp en PUERTO_WEBHOOK: lo único que se expone a internet con el túnel.
@@ -23,8 +23,9 @@ crearPanel(cabina).listen(config.puertoPanel, "127.0.0.1", (err?: Error) => {
   siFalla(err, config.puertoPanel);
   const { musica, jingles } = cabina;
   console.log(`\n🎙️  Panel de cabina:  http://localhost:${config.puertoPanel}`);
-  console.log(`   Canciones: ${musica.total}${musica.carpeta ? ` (${musica.carpeta})` : " — define CARPETA_MUSICA en .env"}`);
+  console.log(`   Canciones: ${musica.total}${musica.carpeta ? ` (${musica.carpeta})` : " — elige la carpeta en Configuración del panel"}`);
   console.log(`   Jingles:   ${jingles.total}`);
+  console.log(`   Anuncios:  ${cabina.anuncios.total}${cabina.anuncios.carpeta ? "" : " — elige la carpeta en Configuración del panel para la pauta comercial"}`);
   console.log(`   IA:        ${nombreIa()} ${iaDisponible() ? "activo" : "sin clave (se usan plantillas)"}`);
   const { voz } = config.gemini;
   console.log(`   Voz:       ${cabina.voz.disponible ? `Gemini (${voz.voz}, ${voz.modelo})` : "la del navegador"}`);

@@ -58,13 +58,22 @@ async function recorrer(dir: string, raiz: string, salida: string[]): Promise<vo
 const publica = ({ id, artista, titulo, url }: Cancion): Cancion => ({ id, artista, titulo, url });
 
 export class Biblioteca {
-  readonly carpeta: string | null;
+  #carpeta: string | null = null;
   readonly prefijoUrl: string;
   #canciones: CancionIndexada[] = [];
 
   constructor(carpeta: string | null, prefijoUrl: string) {
-    this.carpeta = carpeta ? path.resolve(carpeta) : null;
+    this.usar(carpeta);
     this.prefijoUrl = prefijoUrl;
+  }
+
+  get carpeta(): string | null {
+    return this.#carpeta;
+  }
+
+  /** Cambia de carpeta (desde el panel). Hay que llamar a `escanear` después. */
+  usar(carpeta: string | null): void {
+    this.#carpeta = carpeta ? path.resolve(carpeta) : null;
   }
 
   get total(): number {

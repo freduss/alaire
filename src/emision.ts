@@ -5,6 +5,7 @@
 //
 // La música de rotación sale del programa en curso (programacion.ts); si no hay programa,
 // de toda la fonoteca. Las peticiones y lo que agrega el operador se respetan siempre.
+// Las tandas comerciales (pauta.ts) se meten al frente de la fila cuando toca; antes de un anuncio el locutor no habla.
 import type { ArchivoJson } from "./almacen.ts";
 import { normalizar, type Biblioteca } from "./biblioteca.ts";
 import type { Programador } from "./programacion.ts";
@@ -51,6 +52,10 @@ export interface DependenciasEmision {
   alCambiar?: (foto: FotoEmision) => void;
   /** Se llama cuando empieza a sonar una petición (para avisarle al oyente). */
   alSonarPeticion?: (item: ItemCola) => void;
+  /** Se llama cuando empieza a sonar algo, con lo que dijo el locutor antes (para la bitácora). */
+  alSonar?: (item: ItemCola, plan: Plan | null) => void;
+  /** Si toca tanda comercial, sus anuncios (sin uid); si no, []. */
+  tanda?: () => Array<Omit<ItemCola, "uid">>;
   /** Minutos antes de que una canción pueda volver a pedirse. */
   minutosRepetirCancion?: number;
   /** Reloj; se puede cambiar en pruebas. */
@@ -82,6 +87,7 @@ interface Preparado {
 
 const esCadaN = (n: unknown): n is CadaN => VALORES_CADA_N.includes(n as CadaN);
 const esRotacion = (c: ItemCola) => c.fuente === "rotacion" || (!c.fuente && !c.msgId);
+const esAnuncio = (c: ItemCola | null | undefined) => c?.fuente === "anuncio";
 const al = <T>(arr: readonly T[]): T | undefined => arr[Math.floor(Math.random() * arr.length)];
 
 export class Emision {
@@ -165,15 +171,19 @@ export class Emision {
   /**
    * Revisa qué programa toca según la hora. Si cambió (o con `forzar`, por ejemplo al releer
    * la programación), quita de la fila la rotación del programa anterior y la vuelve a llenar.
-   * Devuelve true si hubo cambio.
+   * Devuelve true si hubo cambio. Con `avisar`, los paneles reciben la foto aunque no haya cambio
+   * (por ejemplo, si se editó el horario o la descripción del programa en curso).
    */
-  revisarPrograma({ forzar = false } = {}): boolean {
+  revisarPrograma({ forzar = false, avisar = false } = {}): boolean {
     const enCurso = this.#d.programador.enCurso(this.#ahora());
     const nombre = enCurso?.info.nombre ?? null;
     const cambio = nombre !== (this.programa?.nombre ?? null);
     this.programa = enCurso?.info ?? null;
     this.#cancionesPrograma = enCurso?.canciones ?? [];
-    if (!cambio && !forzar) return false;
+    if (!cambio && !forzar) {
+      if (avisar) this.#cambio();
+      return false;
+    }
     this.cola = this.cola.filter((c) => !esRotacion(c) || (!forzar && (c.programa ?? null) === nombre));
     this.#rellenar();
     this.#cambio();
@@ -190,14 +200,16 @@ export class Emision {
     if (!fuente.length) return;
 
     // Lo que sonó y lo que ya está en fila, en orden de emisión (lo más reciente al final).
-    const secuencia = [...this.historial.slice(0, 30).reverse(), ...(this.actual ? [this.actual] : []), ...this.cola];
+    const secuencia = [...this.historial.slice(0, 30).reverse(), ...(this.actual ? [this.actual] : []), ...this.cola].filter((c) => !esAnuncio(c));
     const cuantasRecientes = Math.min(30, Math.floor(fuente.length / 2));
     const separacion = this.#d.programador.separacionArtista;
 
     // Para cada lugar se elige al azar entre las canciones que menos rompen las reglas.
     // Con pocas canciones no siempre se pueden cumplir todas; lo más grave es duplicar en la fila,
     // luego repetir una que sonó hace poco y al final repetir artista.
-    while (this.cola.length < TAM_COLA) {
+    // Los anuncios formados no cuentan como lugares de la fila.
+    let canciones = this.cola.filter((c) => !esAnuncio(c)).length;
+    while (canciones < TAM_COLA) {
       const enFila = new Set(this.cola.map((c) => c.id));
       const recientes = new Set(secuencia.slice(-cuantasRecientes).map((c) => c.id));
       const artistas = secuencia.slice(-separacion).map((c) => normalizar(c.artista));
@@ -235,12 +247,28 @@ export class Emision {
       const item: ItemCola = { ...c, uid: ++this.#uid, fuente: "rotacion", programa: usaPrograma ? programa : null };
       this.cola.push(item);
       secuencia.push(item);
+      canciones++;
     }
   }
 
-  /** Lugar en la fila (1 = la siguiente) del primer elemento que cumpla, o undefined. */
+  /** La canción al aire; si suena un anuncio, la última que sonó (para contestar "¿qué suena?"). */
+  get cancionAlAire(): ItemCola | null {
+    if (!esAnuncio(this.actual)) return this.actual;
+    return this.historial.find((c) => !esAnuncio(c)) ?? null;
+  }
+
+  /**
+   * Quita de la fila las canciones que ya no están en la fonoteca (por ejemplo, al cambiar de carpeta de música)
+   * y la vuelve a llenar. Los anuncios se quedan: salen de otra carpeta.
+   */
+  depurar(): void {
+    this.cola = this.cola.filter((c) => esAnuncio(c) || this.#d.musica.porId(c.id));
+    this.revisarPrograma({ forzar: true });
+  }
+
+  /** Lugar en la fila (1 = la siguiente canción, sin contar anuncios) del primer elemento que cumpla, o undefined. */
   posicion(cumple: (c: ItemCola) => boolean): number | undefined {
-    const i = this.cola.findIndex(cumple);
+    const i = this.cola.filter((c) => !esAnuncio(c)).findIndex(cumple);
     return i === -1 ? undefined : i + 1;
   }
 
@@ -347,6 +375,10 @@ export class Emision {
     { tipo = "transicion", forzar = false }: { tipo?: TipoIntervencion; forzar?: boolean } = {},
   ): Promise<PlanEscrito | null> {
     const siguiente = this.cola[0] ?? null;
+    // Antes de un anuncio no se habla (los mensajes esperan a la siguiente canción).
+    if (esAnuncio(siguiente)) return null;
+    // Si lo último fue un anuncio, el locutor viene de la última canción.
+    if (esAnuncio(anterior)) anterior = this.historial.find((c) => !esAnuncio(c)) ?? null;
     const programa = this.programa;
     const { claveHora } = this.#d.programador.momento(this.#ahora());
     const inicioPrograma = Boolean(programa) && programa?.nombre !== this.#programaAnunciado;
@@ -430,6 +462,11 @@ export class Emision {
     this.actual = null;
     this.revisarPrograma();
     this.#rellenar();
+    // La tanda va antes de lo que siga (no al abrir la emisión).
+    if (tipo !== "apertura") {
+      const tanda = this.#d.tanda?.() ?? [];
+      this.cola.unshift(...tanda.map((a) => ({ ...a, uid: ++this.#uid })));
+    }
 
     const preparado = tipo === "apertura" ? null : this.#preparado;
     this.#preparado = null;
@@ -457,12 +494,13 @@ export class Emision {
       this.desdeIntervencion = 0;
       this.#programaAnunciado = escrito.programa;
       this.#horaAnunciada = escrito.claveHora;
-    } else if (cancion) {
+    } else if (cancion && !esAnuncio(cancion)) {
       this.desdeIntervencion++;
     }
     // Al salir de un programa a un hueco sin programa no hay nada que presentar.
     if (!this.programa) this.#programaAnunciado = null;
     this.#cambio();
+    if (cancion) this.#d.alSonar?.(cancion, plan);
     if (cancion?.msgId) this.#d.alSonarPeticion?.(cancion);
     return { cancion, plan };
   }

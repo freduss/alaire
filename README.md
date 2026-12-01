@@ -1,9 +1,9 @@
-# Locutor virtual para radio
+# AlAire
 
-Un locutor automático para estaciones de radio pequeñas y comunitarias. Corre en la PC de cabina: pone canciones
-de una carpeta, lee al aire los mensajes que llegan por WhatsApp, atiende peticiones y dedicatorias, y presenta
-cada canción con una voz sintetizada. Claude (o Gemini) se encarga de filtrar los mensajes y de escribir lo que
-dice el locutor.
+Software de radio para estaciones pequeñas y comunitarias, con locutor virtual. Corre en la PC de cabina: pone
+canciones de una carpeta según la programación de cada hora, lee al aire los mensajes que llegan por WhatsApp,
+atiende peticiones y dedicatorias, y presenta cada canción con una voz sintetizada. Claude (o Gemini) se encarga
+de filtrar los mensajes y de escribir lo que dice el locutor.
 
 Nació en la cabina de **Huitzi Radio 98.5 FM** ("Naranjeros por Excelencia") y se publica como código abierto
 para cualquier estación que lo quiera usar o mejorar. Software libre bajo [licencia MIT](LICENSE).
@@ -24,7 +24,7 @@ Servidor de streaming (Icecast / Shoutcast) ──▶ sitio y apps de la estaci�
 Necesitas Node.js 22.18 o más nuevo (ejecuta TypeScript directamente).
 
 ```powershell
-cd locutorVirtual
+cd alaire
 npm install
 copy .env.example .env
 ```
@@ -36,6 +36,14 @@ Edita `.env`:
 - `NUMERO_CABINA` (opcional): WhatsApp de la cabina; el locutor invita a escribir ahí.
 - `CARPETA_MUSICA`: carpeta con las canciones. Nombra los archivos `Artista - Título.mp3`.
 - `CARPETA_JINGLES` (opcional): cortinillas de la estación.
+- `CARPETA_ANUNCIOS` (opcional): los spots de la pauta comercial (ver sección 5).
+
+Casi todo esto también se configura desde el panel, sin editar el `.env` ni reiniciar: el botón **⚙** de la barra
+abre la ventana de **Configuración**, con la estación (nombre, lema, locutor), la IA (Claude o Gemini, con un botón para probar la
+clave), la voz natural, WhatsApp, los límites por oyente, la ciudad para el clima y las carpetas (con un explorador de las carpetas de la
+PC). Lo que guardes ahí va a `data/configuracion.json` y `data/carpetas.json` y manda sobre el `.env`, que queda
+como valor por defecto (**Usar el .env** regresa a él). Las claves nunca se muestran completas en el panel. Los
+puertos solo se cambian en el `.env`.
 - `ANTHROPIC_API_KEY`: clave de [console.anthropic.com](https://console.anthropic.com). Sin clave el locutor
   usa frases fijas y todos los mensajes quedan para revisión manual.
 
@@ -94,13 +102,28 @@ Seguridad:
 
 ## 4. Programación por horario
 
-Sin programación, suena toda la fonoteca al azar. Para tener programas:
+Sin programación, suena toda la fonoteca al azar. La forma fácil de armar los programas es el apartado
+**Programación** del panel (botón arriba, junto a **Cabina**; la música sigue sonando mientras lo usas):
+
+- **Semana:** cuadrícula de lunes a domingo con cada programa en su horario. La línea roja marca la hora actual.
+  Lo que se encima con un programa de más arriba en la lista se ve rayado: a esa hora no suena.
+- **Programas:** la lista en orden de prioridad; con ↑ y ↓ decides cuál gana si dos se enciman.
+- **Editar:** nombre, descripción, días, horario y la música (carpetas y artistas, con sugerencias sacadas de tu
+  fonoteca). Mientras escribes te dice cuántas canciones le tocan y te avisa de errores, horarios encimados y
+  carpetas o artistas que no existen.
+- **Ajustes generales:** zona horaria, canciones antes de repetir artista y si el locutor da la hora.
+
+Nada cambia hasta que pulsas **Guardar y aplicar**: se escribe `programacion.json` y se aplica al aire sin
+reiniciar. La versión anterior queda en `programacion.anterior.json`, por si necesitas recuperarla. Si hay
+errores, no se guarda nada.
+
+También puedes editar el archivo a mano. Para empezar desde el ejemplo:
 
 ```powershell
 copy programacion.ejemplo.json programacion.json
 ```
 
-y edita `programacion.json`. Cada programa lleva:
+Cada programa lleva:
 
 | Campo | Qué es |
 |---|---|
@@ -118,8 +141,10 @@ Opciones generales: `zonaHoraria` (por defecto `America/Mexico_City`), `separaci
 antes de repetir artista, por defecto 3) e `identificarCadaHora` (el locutor da la hora e identifica la estación al
 empezar cada hora).
 
-Después de editarlo, pulsa **Volver a leer música y programación** en el panel; no hace falta reiniciar. Si el archivo
-tiene un error, el panel lo muestra en **Programación de hoy** y se queda la programación anterior.
+Después de editarlo a mano, pulsa **Volver a leer música y programación** en el panel; no hace falta reiniciar. Si
+el archivo tiene un error, el panel lo muestra en **Programación de hoy** y se queda la programación anterior. Al
+guardar desde el apartado **Programación**, el archivo se reescribe con formato (se pierde el orden o espaciado que
+le hayas dado a mano).
 
 Cómo se comporta al aire:
 
@@ -127,6 +152,45 @@ Cómo se comporta al aire:
   en la fila se cambia por la del nuevo; las peticiones y lo que agregaste a mano se quedan.
 - El locutor presenta el programa cuando empieza y da la hora al empezar cada hora.
 - Las peticiones de los oyentes se ponen aunque no sean del programa.
+
+## 5. Pauta comercial
+
+En el apartado **Pauta** del panel das de alta las campañas de tus anunciantes. Primero pon en `.env` la carpeta
+con los spots: **⚙ Configuración → Carpetas → Anuncios** (o `CARPETA_ANUNCIOS=C:\Radio\Anuncios` en `.env`).
+Cada campaña lleva:
+
+| Campo | Qué es |
+|---|---|
+| Cliente y campaña | Quién anuncia y cómo se llama la campaña ("Panadería La Espiga", "Temporada de muertos") |
+| Anuncios | Uno o varios spots de la carpeta; si son varios, se turnan |
+| Desde / hasta | Vigencia; los dos días cuentan |
+| Días y franja | Qué días y entre qué horas puede sonar (por ejemplo, lun a vie de 07:00 a 14:00) |
+| Impactos por día | Cuántas veces debe salir al día |
+
+Los anuncios salen en **tandas** entre canción y canción, en los minutos de cada hora que elijas (por defecto :15 y
+:45). En cada tanda entran las campañas que van atrasadas respecto a un reparto parejo de sus impactos en su franja,
+primero las más atrasadas, hasta el máximo de anuncios por tanda. El locutor no habla justo antes de un anuncio.
+Puedes pausar una campaña sin borrarla.
+
+El **reporte para el cliente** muestra, entre dos fechas, cuántos impactos estaban programados y cuántos salieron
+al aire, y se descarga en CSV (resumen por día o cada emisión con su hora) para mandárselo al anunciante. Los
+programados se calculan con la configuración actual de la campaña.
+
+Las campañas se guardan en `data/pauta.json` (no se sube al repositorio: tiene datos de tus clientes).
+
+## 6. Clima
+
+Con la ciudad de la estación (**⚙ Configuración → Estación → Ciudad para el clima**, o `CIUDAD_CLIMA` en `.env`), el
+panel muestra junto al reloj la temperatura, la humedad y el viento, y el locutor dice "hora y temperatura" al
+empezar cada hora. Los datos son de [Open-Meteo](https://open-meteo.com) (gratis, sin clave) y se actualizan cada
+10 minutos; a ese servicio solo se le manda el nombre de la ciudad y sus coordenadas.
+
+## 7. Bitácora de emisión
+
+Todo lo que sale al aire queda anotado con su hora: canciones (y si fueron rotación, petición o puestas en
+cabina), anuncios y lo que dijo el locutor. En el apartado **Bitácora** eliges el día, filtras y descargas el CSV
+(se abre en Excel). Sirve para comprobar la pauta y para los reportes de derechos de autor. Se guarda un archivo
+por día en `data/bitacora/`.
 
 ## Cómo trabaja
 
@@ -198,6 +262,11 @@ src/                    Servidor
   cabina.ts             Une todas las piezas; las rutas solo llaman a esta clase
   emision.ts            Fila, lo que suena, peticiones y cuándo habla el locutor
   programacion.ts       Programas por horario (lee programacion.json)
+  pauta.ts              Pauta comercial: campañas, tandas y reparto de impactos
+  clima.ts              Clima de la ciudad (Open-Meteo) para el panel y el locutor
+  configuracion.ts      Lo que se cambia en el apartado Configuración (manda sobre el .env)
+  carpetas.ts           Explorador de carpetas para elegir música, cortinillas y anuncios
+  bitacora.ts           Bitácora de emisión (un archivo por día) y CSV
   buzon.ts              Mensajes de los oyentes
   atencion.ts           Límites por número, respuestas por WhatsApp y avisos al oyente
   locutor-ia.ts         IA: moderación y guiones (y plantillas de respaldo)
@@ -214,7 +283,14 @@ src/                    Servidor
 panel/                  Panel de cabina (navegador)
   main.ts               Arranque, controles y eventos en vivo
   reproductor.ts        Música, jingles y voz al aire
-  vista.ts              Pintado de la pantalla
+  vista.ts              Pintado de la cabina (franja, lista de emisión, cartuchos)
+  tema.ts               Tema claro u oscuro (sigue al sistema o se fija en Ajustes)
+  configuracion.ts      Ventana de Configuración (estación, IA, voz, WhatsApp, límites)
+  medidor.ts            Medidor de nivel (escucha una copia del audio)
+  duraciones.ts         Duración de cada archivo, para la hora estimada
+  programacion.ts       Apartado Programación (editor de programacion.json)
+  pauta.ts              Apartado Pauta (campañas, tandas y reporte para el cliente)
+  bitacora.ts           Apartado Bitácora
   voz.ts                Voz del locutor (Web Speech API)
   api.ts                Cliente tipado de la API
   estado.ts, dom.ts     Estado del panel y utilidades

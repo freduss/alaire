@@ -1,5 +1,5 @@
 // Estado del panel y ajustes guardados en este equipo.
-import type { Cancion, EstadoEditable, EstadoServidor, FotoEmision, ItemCola, Mensaje } from "../src/tipos.ts";
+import type { Cancion, EstadoEditable, EstadoServidor, FotoEmision, ItemCola, Mensaje, ResumenProgramacion } from "../src/tipos.ts";
 
 export const VOL_FONDO = 0.18; // volumen de la música mientras habla el locutor
 export const PREPARAR_ANTES = 45; // segundos antes del final en que se pide el guion a Claude
@@ -45,4 +45,8 @@ export const estado = {
   mensajes: new Map<string, Mensaje>(),
   filtro: "aprobado" as EstadoEditable,
   servidor: null as EstadoServidor | null,
+  /** Zona horaria de la estación (la de la programación), para el reloj y las horas de la lista. */
+  zona: "America/Mexico_City",
+  /** Programas de hoy, para mostrar cuál sigue. */
+  programasHoy: [] as ResumenProgramacion["hoy"],
 };

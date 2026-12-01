@@ -1,20 +1,24 @@
 // Reproducción: pide al servidor la siguiente canción, la toca y mete la voz del locutor.
 // La fila y cuándo habla el locutor los decide el servidor (src/emision.ts).
-import type { ItemCola, Mensaje } from "../src/tipos.ts";
+import type { Cancion, ItemCola, Mensaje } from "../src/tipos.ts";
 import { api } from "./api.ts";
 import { $, al, mmss } from "./dom.ts";
+import { guardarDuracion } from "./duraciones.ts";
 import { ajustes, estado, MAX_ERRORES_SEGUIDOS, PREPARAR_ANTES, VOL_FONDO } from "./estado.ts";
-import { pintarActual, pintarAire } from "./vista.ts";
+import { activarMedidor } from "./medidor.ts";
+import { pintarActual, pintarAire, pintarCartuchos } from "./vista.ts";
 import { callar, hablar, turnosEsperando, vozPara } from "./voz.ts";
 
 const audio = $<HTMLAudioElement>("#reproductor");
 const audioJingle = $<HTMLAudioElement>("#jingle");
+const audioCartucho = $<HTMLAudioElement>("#cartucho");
 
 // ---------------------------------------------------------------- Volumen y fundidos
 
 export function aplicarVolumen(): void {
   audio.volume = Math.min(1, Math.max(0, ajustes.volumen * estado.nivelMusica));
   audioJingle.volume = ajustes.volumen;
+  audioCartucho.volume = ajustes.volumen;
 }
 
 let fundidoActual = 0;
@@ -124,12 +128,14 @@ export async function transicion({ tipo = "transicion", forzar = false }: { tipo
 
 export async function salirAlAire(): Promise<void> {
   if (!estado.canciones.length) {
-    alert("No hay canciones. Revisa CARPETA_MUSICA en el archivo .env y pulsa “Volver a leer la carpeta”.");
+    alert("No hay canciones. Elige la carpeta de música en Configuración → Carpetas.");
     return;
   }
   estado.alAire = true;
   estado.erroresSeguidos = 0;
   pintarAire();
+  // Se arranca aquí porque el navegador solo deja iniciar audio después de un clic.
+  void activarMedidor([audio, audioJingle, audioCartucho]);
   try {
     await api.aire(true);
   } catch (err) {
@@ -145,6 +151,12 @@ export function salirDelAire(): void {
   callar();
   pintarAire();
   api.aire(false).catch(() => {});
+}
+
+/** ▶: sale al aire, o reanuda si estaba en pausa. */
+export function reproducirOReanudar(): void {
+  if (!estado.alAire) void salirAlAire();
+  else if (audio.paused) void audio.play();
 }
 
 export function pausarReanudar(): void {
@@ -166,12 +178,13 @@ export function saltar(): void {
  * Dice algo ahora (o en cuanto termine lo que esté diciendo el locutor), bajando la música mientras.
  * @param voz voz natural ya generada; si no viene, se pide al servidor (si está elegida la voz de Gemini).
  */
-export async function decirAhora(texto: string, voz?: string): Promise<void> {
+export async function decirAhora(texto: string, voz?: string, alEmpezar?: () => void): Promise<void> {
   if (!texto) return;
   voz ??= await vozPara(texto);
   let bajo = false;
   await hablar(texto, {
     antes: async () => {
+      alEmpezar?.();
       bajo = estado.alAire && !audio.paused && estado.nivelMusica > VOL_FONDO;
       if (bajo) await fundir(VOL_FONDO, 700);
     },
@@ -190,11 +203,66 @@ export async function leerAhora(m: Mensaje): Promise<void> {
 
 // ---------------------------------------------------------------- Eventos del reproductor
 
+// ---------------------------------------------------------------- Cartuchos
+
+/** El cartucho que está sonando (por su url). */
+let cartuchoUrl: string | null = null;
+/** Si fue el cartucho el que bajó la música (para subirla al terminar). */
+let bajoMusica = false;
+
+function marcarCartucho(url: string | null): void {
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".cartucho")) b.classList.toggle("sonando", b.dataset.url === url);
+}
+
+function terminarCartucho(): void {
+  if (!cartuchoUrl) return;
+  cartuchoUrl = null;
+  pintarCartuchos(); // regresa la duración que se usó como cuenta regresiva
+  if (bajoMusica && turnosEsperando() === 0) void fundir(1, 900);
+  bajoMusica = false;
+}
+
+/** Dispara una cortinilla encima de la música (la baja mientras suena). Otro clic en el mismo la corta. */
+export async function tocarCartucho(c: Cancion): Promise<void> {
+  if (cartuchoUrl === c.url) {
+    audioCartucho.pause();
+    terminarCartucho();
+    return;
+  }
+  if (cartuchoUrl) audioCartucho.pause();
+  cartuchoUrl = c.url;
+  audioCartucho.src = c.url;
+  marcarCartucho(c.url);
+  if (estado.alAire && !audio.paused && estado.nivelMusica > VOL_FONDO) {
+    bajoMusica = true;
+    void fundir(VOL_FONDO, 400);
+  }
+  try {
+    await audioCartucho.play();
+  } catch (err) {
+    console.warn("No se pudo tocar el cartucho", c.id, err);
+    terminarCartucho();
+  }
+}
+
 export function escucharReproductor(): void {
+  audioCartucho.addEventListener("ended", terminarCartucho);
+  audioCartucho.addEventListener("error", terminarCartucho);
+  // En el botón del cartucho que suena, la duración se vuelve cuenta regresiva.
+  audioCartucho.addEventListener("timeupdate", () => {
+    const d = audioCartucho.duration;
+    const dur = document.querySelector<HTMLElement>(".cartucho.sonando .dur");
+    if (dur && Number.isFinite(d)) dur.textContent = `-${mmss(d - audioCartucho.currentTime)}`;
+  });
   audio.addEventListener("timeupdate", () => {
     const { currentTime: t, duration: d } = audio;
     $("#t-actual").textContent = mmss(t);
     $("#t-total").textContent = mmss(d);
+    const restante = d ? d - t : 0;
+    $("#t-restante").textContent = d ? `-${mmss(restante)}` : "0:00";
+    // Los últimos 15 segundos se marcan, como en los programas de cabina.
+    $("#t-restante").classList.toggle("termina", Boolean(d) && restante < 15);
+    if (estado.sonando && d) guardarDuracion(estado.sonando.url, d);
     $("#barra-progreso").style.width = d ? `${(t / d) * 100}%` : "0";
     const uid = estado.sonando?.uid;
     if (estado.alAire && !estado.enTransicion && uid && estado.preparadoPara !== uid && d && d - t < PREPARAR_ANTES) {

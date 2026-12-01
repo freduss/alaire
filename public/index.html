@@ -3,7 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Cabina · Locutor virtual</title>
+  <title>Cabina · AlAire</title>
+  <!-- Tema: "light dark" sigue al sistema; Ajustes → Tema lo fija en claro u oscuro. -->
+  <meta name="color-scheme" content="light dark">
+  <script>
+    // Solo para que no parpadee el tema al cargar; el resto vive en panel/tema.ts.
+    try { document.querySelector("meta[name=color-scheme]").content = localStorage.getItem("alaire.tema") || "light dark"; } catch {}
+  </script>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -11,119 +17,506 @@
     <div class="marca">
       <span class="logo">🎙️</span>
       <div>
-        <h1 id="nombre-estacion">Locutor virtual</h1>
-        <p>Locutor virtual · cabina</p>
+        <h1 id="nombre-estacion">AlAire</h1>
+        <p>AlAire · cabina</p>
       </div>
     </div>
+    <nav class="vistas" id="vistas">
+      <button data-vista="cabina" class="activa">Cabina</button>
+      <button data-vista="programacion">Programación</button>
+      <button data-vista="pauta">Pauta</button>
+      <button data-vista="bitacora">Bitácora</button>
+    </nav>
     <div class="chips" id="chips"></div>
+    <button id="btn-config" class="sec btn-config" title="Configuración" aria-label="Configuración">⚙</button>
     <button id="btn-aire" class="btn-aire">▶ Salir al aire</button>
   </header>
 
-  <main class="rejilla">
-    <!-- Columna 1: al aire + locutor -->
-    <section class="col">
-      <article class="tarjeta al-aire">
-        <div class="etiqueta"><span id="punto-aire" class="punto"></span> <span id="estado-aire">Fuera del aire</span></div>
-        <p id="programa-actual" class="programa-actual">Rotación general</p>
-        <h2 id="titulo-actual">—</h2>
-        <p id="artista-actual" class="tenue">Pulsa “Salir al aire” para empezar</p>
-        <p id="pedida-actual" class="pedida" hidden></p>
+  <main class="cabina" id="vista-cabina">
+    <!-- Franja: reloj, anterior, en el aire y siguiente -->
+    <section class="franja" aria-label="Lo que está al aire">
+      <div class="caja caja-reloj">
+        <div class="reloj">
+          <span id="reloj-dia" class="reloj-dia"></span>
+          <span id="reloj-hora" class="reloj-hora">--:--:--</span>
+          <span id="reloj-fecha" class="caja-pie"></span>
+        </div>
+        <div class="clima" id="clima">
+          <span class="clima-principal"><span id="clima-icono" class="clima-icono" aria-hidden="true">🌡️</span><span id="clima-temp" class="clima-temp">--°</span></span>
+          <span id="clima-detalle" class="clima-detalle"></span>
+        </div>
+      </div>
+      <div class="caja caja-anterior">
+        <span class="caja-titulo">Anterior</span>
+        <span id="anterior-actual" class="caja-texto">—</span>
+      </div>
+      <div class="caja caja-aire">
+        <span class="caja-titulo">
+          <span id="punto-aire" class="punto"></span>
+          <span id="estado-aire">Fuera del aire</span>
+          <span id="origen-actual" class="origen" hidden></span>
+        </span>
+        <span class="caja-texto aire-texto"><strong id="titulo-actual">—</strong> <span id="artista-actual"></span></span>
+        <span id="pedida-actual" class="pedida" hidden></span>
         <div class="progreso"><div id="barra-progreso"></div></div>
-        <div class="tiempos"><span id="t-actual">0:00</span><span id="t-total">0:00</span></div>
-        <div class="controles">
-          <button id="btn-pausa" title="Pausar / reanudar">⏯</button>
-          <button id="btn-saltar" title="Siguiente canción (con locutor)">⏭</button>
-          <label class="volumen">🔊 <input id="volumen" type="range" min="0" max="1" step="0.01" value="1"></label>
+        <div class="tiempos">
+          <span id="t-actual">0:00</span>
+          <span id="t-total" class="tenue">0:00</span>
+          <span id="t-restante" class="restante">0:00</span>
         </div>
-      </article>
-
-      <article class="tarjeta">
-        <h3>Locutor</h3>
-        <div id="locutor-estado" class="locutor-estado">En silencio</div>
-        <p id="ultimo-guion" class="guion tenue">Aquí verás lo que dice el locutor.</p>
-        <label>Voz
-          <select id="voz"></select>
-        </label>
-        <div class="dos">
-          <label>Velocidad <input id="velocidad" type="range" min="0.7" max="1.4" step="0.05" value="1"></label>
-          <label>Tono <input id="tono" type="range" min="0.6" max="1.4" step="0.05" value="1"></label>
-        </div>
-        <textarea id="texto-libre" rows="2" placeholder="Escribe algo para que el locutor lo diga ahora…"></textarea>
-        <div class="fila">
-          <button id="btn-decir">🗣 Decir ahora</button>
-          <button id="btn-probar" class="sec">Probar voz</button>
-        </div>
-      </article>
-
-      <article class="tarjeta">
-        <h3>Ajustes de programación</h3>
-        <label>El locutor habla cada
-          <select id="cada-n">
-            <option value="1">1 canción</option>
-            <option value="2" selected>2 canciones</option>
-            <option value="3">3 canciones</option>
-            <option value="4">4 canciones</option>
-          </select>
-          <small class="tenue">(antes si hay mensajes o peticiones)</small>
-        </label>
-        <label class="check"><input id="voz-sobre-intro" type="checkbox" checked> Hablar sobre el inicio de la siguiente canción</label>
-        <label class="check"><input id="usar-jingle" type="checkbox"> Cortinilla antes de cada intervención</label>
-        <label>Moderación de mensajes
-          <select id="moderacion">
-            <option value="auto">Automática (Claude aprueba lo apto)</option>
-            <option value="manual">Manual (yo apruebo cada mensaje)</option>
-          </select>
-        </label>
-        <button id="btn-reescanear" class="sec">↻ Volver a leer música y programación</button>
-      </article>
-
-      <article class="tarjeta">
-        <h3>Programación de hoy</h3>
-        <ul id="programacion-avisos" class="avisos"></ul>
-        <ol id="programacion" class="lista compacta"></ol>
-      </article>
+      </div>
+      <div class="caja caja-siguiente">
+        <span class="caja-titulo">Siguiente</span>
+        <span id="siguiente-actual" class="caja-texto">—</span>
+      </div>
     </section>
 
-    <!-- Columna 2: cola -->
-    <section class="col">
-      <article class="tarjeta">
-        <h3>Sigue en la fila</h3>
-        <ol id="cola" class="lista"></ol>
-      </article>
-      <article class="tarjeta">
-        <h3>Fonoteca</h3>
-        <input id="buscar" type="search" placeholder="Buscar artista o canción…">
+    <!-- Fonoteca (izquierda) -->
+    <section class="panel panel-fonoteca" aria-labelledby="titulo-fonoteca">
+      <h2 class="panel-titulo" id="titulo-fonoteca">Fonoteca</h2>
+      <div class="panel-cuerpo">
+        <input id="buscar" type="search" placeholder="Buscar artista o canción…" aria-label="Buscar en la fonoteca">
         <ul id="resultados" class="lista compacta"></ul>
-      </article>
-      <article class="tarjeta">
-        <h3>Ya sonó</h3>
-        <ol id="historial" class="lista compacta tenue"></ol>
-      </article>
+      </div>
     </section>
 
-    <!-- Columna 3: mensajes -->
-    <section class="col">
-      <article class="tarjeta">
-        <h3>Mensajes de WhatsApp</h3>
-        <div class="pestanas" id="pestanas">
-          <button data-filtro="aprobado" class="activa">Por leer <span></span></button>
-          <button data-filtro="pendiente">Revisar <span></span></button>
-          <button data-filtro="leido">Leídos <span></span></button>
-          <button data-filtro="rechazado">Rechazados <span></span></button>
+    <!-- Lista de emisión (centro) con los botones de reproducción abajo -->
+    <section class="panel lista-emision" aria-labelledby="titulo-lista">
+      <h2 class="panel-titulo"><span id="titulo-lista">Lista de emisión</span> <span id="lista-resumen" class="panel-extra"></span></h2>
+      <div class="lista-scroll" tabindex="0" role="region" aria-labelledby="titulo-lista">
+        <table class="tabla tabla-emision">
+          <thead>
+            <tr><th class="num">#</th><th>Hora</th><th>Título</th><th>Artista</th><th class="num">Duración</th><th><span class="oculto">Acciones</span></th></tr>
+          </thead>
+          <tbody id="lista-emision"></tbody>
+        </table>
+      </div>
+      <div class="transporte">
+        <button id="btn-play" class="tr" title="Salir al aire / reanudar" aria-label="Reproducir">▶</button>
+        <button id="btn-pausa" class="tr" title="Pausar / reanudar" aria-label="Pausar">⏸</button>
+        <button id="btn-saltar" class="tr" title="Siguiente (con locutor)" aria-label="Siguiente">⏭</button>
+        <button id="btn-stop" class="tr" title="Salir del aire" aria-label="Detener">⏹</button>
+        <div class="vu" id="vu" title="Nivel de la música (empieza a medir al salir al aire)">
+          <span>I</span><div class="vu-barra"><div id="vu-i"></div></div>
+          <span>D</span><div class="vu-barra"><div id="vu-d"></div></div>
         </div>
-        <ul id="mensajes" class="mensajes"></ul>
-      </article>
-      <article class="tarjeta">
-        <h3>Capturar mensaje a mano</h3>
-        <input id="m-nombre" placeholder="Nombre (opcional)">
-        <textarea id="m-texto" rows="2" placeholder="Ej. Saludos a mi mamá, ¿me ponen algo de Los Ángeles Azules?"></textarea>
-        <button id="btn-capturar">Agregar</button>
-      </article>
+        <label class="volumen" title="Volumen">🔊 <input id="volumen" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volumen"></label>
+      </div>
     </section>
+
+    <!-- Derecha: cartuchos y herramientas -->
+    <div class="columna-der">
+      <section class="panel panel-cartuchos" aria-labelledby="titulo-cartuchos">
+        <h2 class="panel-titulo" id="titulo-cartuchos">Cartuchos</h2>
+        <div id="cartuchos" class="cartuchos"></div>
+      </section>
+
+      <section class="panel lateral">
+        <div class="pestanas-lat" role="tablist" aria-label="Herramientas de cabina" id="pestanas-lat">
+          <button type="button" role="tab" id="tab-mensajes" aria-selected="true" data-panel="panel-mensajes">Mensajes <span id="cuenta-mensajes" class="cuenta"></span></button>
+          <button type="button" role="tab" id="tab-locutor" aria-selected="false" tabindex="-1" data-panel="panel-locutor">Locutor</button>
+          <button type="button" role="tab" id="tab-hoy" aria-selected="false" tabindex="-1" data-panel="panel-hoy">Hoy</button>
+          <button type="button" role="tab" id="tab-ajustes" aria-selected="false" tabindex="-1" data-panel="panel-ajustes">Ajustes</button>
+        </div>
+
+        <div role="tabpanel" id="panel-mensajes" aria-labelledby="tab-mensajes">
+          <div class="panel-lat">
+            <div class="pestanas" id="pestanas">
+              <button data-filtro="aprobado" class="activa">Por leer <span></span></button>
+              <button data-filtro="pendiente">Revisar <span></span></button>
+              <button data-filtro="leido">Leídos <span></span></button>
+              <button data-filtro="rechazado">Rechazados <span></span></button>
+            </div>
+            <ul id="mensajes" class="mensajes"></ul>
+            <details class="capturar">
+              <summary>Capturar mensaje a mano</summary>
+              <input id="m-nombre" placeholder="Nombre (opcional)">
+              <textarea id="m-texto" rows="2" placeholder="Ej. Saludos a mi mamá, ¿me ponen algo de Los Ángeles Azules?"></textarea>
+              <button id="btn-capturar">Agregar</button>
+            </details>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="panel-locutor" aria-labelledby="tab-locutor" hidden>
+          <div class="panel-lat">
+            <textarea id="texto-libre" rows="3" placeholder="Escribe algo para que el locutor lo diga ahora…"></textarea>
+            <div class="fila">
+              <button id="btn-decir">🗣 Decir ahora</button>
+              <button id="btn-probar" class="sec">Probar voz</button>
+            </div>
+            <p id="decir-estado" class="decir-estado" role="status"></p>
+            <label>Voz <select id="voz"></select></label>
+            <div class="dos">
+              <label>Velocidad <input id="velocidad" type="range" min="0.7" max="1.4" step="0.05" value="1"></label>
+              <label>Tono <input id="tono" type="range" min="0.6" max="1.4" step="0.05" value="1"></label>
+            </div>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="panel-hoy" aria-labelledby="tab-hoy" hidden>
+          <div class="panel-lat">
+            <ul id="programacion-avisos" class="avisos"></ul>
+            <ol id="programacion" class="lista compacta"></ol>
+            <button id="btn-editar-programacion" class="sec">✎ Editar programación</button>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="panel-ajustes" aria-labelledby="tab-ajustes" hidden>
+          <div class="panel-lat">
+            <h3 class="subtitulo">Emisión</h3>
+            <label>El locutor habla cada
+              <select id="cada-n">
+                <option value="1">1 canción</option>
+                <option value="2" selected>2 canciones</option>
+                <option value="3">3 canciones</option>
+                <option value="4">4 canciones</option>
+              </select>
+              <small class="tenue">(antes si hay mensajes o peticiones)</small>
+            </label>
+            <label class="check"><input id="voz-sobre-intro" type="checkbox" checked> Hablar sobre el inicio de la siguiente canción</label>
+            <label class="check"><input id="usar-jingle" type="checkbox"> Cortinilla antes de cada intervención</label>
+            <label>Moderación de mensajes
+              <select id="moderacion">
+                <option value="auto">Automática (la IA aprueba lo apto)</option>
+                <option value="manual">Manual (yo apruebo cada mensaje)</option>
+              </select>
+            </label>
+            <button id="btn-reescanear" class="sec">↻ Volver a leer música y programación</button>
+            <h3 class="subtitulo">Apariencia</h3>
+            <label>Tema
+              <select id="tema">
+                <option value="">Como el sistema</option>
+                <option value="light">Claro</option>
+                <option value="dark">Oscuro</option>
+              </select>
+            </label>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Barra de estado -->
+    <footer class="estado-barra">
+      <span>Programa: <strong id="programa-actual">Rotación general</strong></span>
+      <span id="programa-siguiente" class="tenue"></span>
+      <span class="estado-locutor">Locutor: <span id="locutor-estado" class="locutor-estado">En silencio</span></span>
+      <span id="ultimo-guion" class="guion tenue" title="">—</span>
+    </footer>
   </main>
+
+  <!-- Apartado Programación: edita programacion.json -->
+  <main class="programacion" id="vista-programacion" hidden>
+    <div class="prog-barra">
+      <div class="prog-titulo">
+        <h2>Programación</h2>
+        <p id="prog-estado" class="tenue">Sin cambios</p>
+      </div>
+      <button id="prog-nuevo">+ Nuevo programa</button>
+      <button id="prog-descartar" class="sec" disabled>Descartar cambios</button>
+      <button id="prog-guardar" disabled>Guardar y aplicar</button>
+    </div>
+    <ul id="prog-errores" class="avisos errores"></ul>
+    <ul id="prog-avisos" class="avisos"></ul>
+
+    <div class="prog-rejilla">
+      <article class="tarjeta">
+        <h3>Semana</h3>
+        <div id="semana" class="semana"></div>
+      </article>
+
+      <section class="col">
+        <article class="tarjeta" id="prog-editor" hidden>
+          <h3>Programa</h3>
+          <label>Nombre <input id="pe-nombre" maxlength="80" placeholder="Así lo presenta el locutor"></label>
+          <label>Descripción <textarea id="pe-descripcion" rows="2" maxlength="200" placeholder="Una línea para el locutor y el panel (opcional)"></textarea></label>
+          <div class="campo">Días
+            <div id="pe-dias" class="dias"></div>
+            <div id="pe-atajos" class="atajos">
+              <button class="mini sec" data-dias="todos">Todos</button>
+              <button class="mini sec" data-dias="semana">Lun a vie</button>
+              <button class="mini sec" data-dias="finde">Sáb y dom</button>
+            </div>
+          </div>
+          <div class="dos">
+            <label>Inicio <input id="pe-inicio" type="time"></label>
+            <label>Fin <input id="pe-fin" type="time"></label>
+          </div>
+          <small class="tenue">Si el fin es antes del inicio, el programa cruza la medianoche. Fin 00:00 = hasta la medianoche.</small>
+          <div class="campo">Carpetas de música
+            <div id="pe-carpetas" class="etiquetas"></div>
+            <div class="fila">
+              <input id="pe-carpetas-nuevo" list="lista-carpetas" placeholder="Rancheras, Banda/Clásicos…">
+              <button id="pe-carpetas-agregar" class="sec">Agregar</button>
+            </div>
+          </div>
+          <div class="campo">Artistas
+            <div id="pe-artistas" class="etiquetas"></div>
+            <div class="fila">
+              <input id="pe-artistas-nuevo" list="lista-artistas" placeholder="Como en «Artista - Título.mp3»">
+              <button id="pe-artistas-agregar" class="sec">Agregar</button>
+            </div>
+          </div>
+          <p id="pe-canciones" class="pe-canciones"></p>
+          <div class="fila">
+            <button id="pe-listo" class="sec">Listo</button>
+            <button id="pe-borrar" class="peligro">Borrar programa</button>
+          </div>
+        </article>
+
+        <article class="tarjeta">
+          <h3>Programas</h3>
+          <small class="tenue">Si dos se enciman, suena el que está más arriba.</small>
+          <ol id="prog-lista" class="lista compacta"></ol>
+        </article>
+
+        <article class="tarjeta">
+          <h3>Ajustes generales</h3>
+          <label>Zona horaria <input id="prog-zona" list="lista-zonas" placeholder="America/Mexico_City"></label>
+          <label>Canciones antes de repetir artista <input id="prog-separacion" type="number" min="0" max="20" step="1"></label>
+          <label class="check"><input id="prog-hora" type="checkbox"> El locutor da la hora al empezar cada hora</label>
+        </article>
+      </section>
+    </div>
+    <datalist id="lista-carpetas"></datalist>
+    <datalist id="lista-artistas"></datalist>
+    <datalist id="lista-zonas"></datalist>
+  </main>
+
+  <!-- Pauta comercial: campañas, tandas y reporte para el cliente -->
+  <main class="pauta" id="vista-pauta" hidden>
+    <div class="prog-barra">
+      <div class="prog-titulo">
+        <h2>Pauta comercial</h2>
+        <p id="pauta-estado" class="tenue"></p>
+      </div>
+      <button id="pauta-nueva">+ Nueva campaña</button>
+    </div>
+    <ul id="pauta-avisos" class="avisos"></ul>
+
+    <div class="prog-rejilla">
+      <section class="col">
+        <article class="tarjeta">
+          <h3>Campañas</h3>
+          <div class="tabla-env">
+            <table class="tabla" id="pauta-campanas"></table>
+          </div>
+        </article>
+
+        <article class="tarjeta">
+          <h3>Reporte para el cliente</h3>
+          <div class="filtros">
+            <label>Desde <input id="rep-desde" type="date"></label>
+            <label>Hasta <input id="rep-hasta" type="date"></label>
+            <label>Cliente <select id="rep-cliente"></select></label>
+            <button id="rep-ver">Ver reporte</button>
+          </div>
+          <div id="rep-resultado"></div>
+        </article>
+      </section>
+
+      <section class="col">
+        <article class="tarjeta" id="campana-editor" hidden>
+          <h3 id="campana-titulo">Campaña</h3>
+          <ul id="campana-errores" class="avisos errores"></ul>
+          <label>Cliente <input id="ca-cliente" maxlength="80" list="lista-clientes" placeholder="Nombre del anunciante"></label>
+          <label>Campaña <input id="ca-nombre" maxlength="80" placeholder="Ej. Promoción de temporada"></label>
+          <div class="campo">Anuncios <small class="tenue">(si eliges varios, se turnan)</small>
+            <input id="ca-buscar" type="search" placeholder="Buscar anuncio…">
+            <ul id="ca-anuncios" class="lista compacta checklist"></ul>
+          </div>
+          <div class="dos">
+            <label>Desde <input id="ca-desde" type="date"></label>
+            <label>Hasta <input id="ca-hasta" type="date"></label>
+          </div>
+          <div class="campo">Días
+            <div id="ca-dias" class="dias"></div>
+          </div>
+          <div class="dos">
+            <label>Franja desde <input id="ca-inicio" type="time"></label>
+            <label>Franja hasta <input id="ca-fin" type="time"></label>
+          </div>
+          <small class="tenue">Fin 00:00 = hasta la medianoche. La franja no cruza la medianoche.</small>
+          <label>Impactos por día <input id="ca-impactos" type="number" min="1" max="100" step="1"></label>
+          <label class="check"><input id="ca-activa" type="checkbox"> Campaña activa</label>
+          <div class="fila">
+            <button id="ca-guardar">Guardar campaña</button>
+            <button id="ca-cancelar" class="sec">Cancelar</button>
+            <button id="ca-borrar" class="peligro">Borrar</button>
+          </div>
+        </article>
+
+        <article class="tarjeta">
+          <h3>Tandas comerciales</h3>
+          <label>Minutos de cada hora con tanda <input id="pa-minutos" placeholder="15, 45"></label>
+          <label>Máximo de anuncios por tanda <input id="pa-max" type="number" min="1" max="10" step="1"></label>
+          <small class="tenue">En cada tanda entran las campañas que van atrasadas según el reparto de sus impactos en su franja.</small>
+          <ul id="pa-errores" class="avisos errores"></ul>
+          <button id="pa-guardar" class="sec">Guardar tandas</button>
+        </article>
+      </section>
+    </div>
+    <datalist id="lista-clientes"></datalist>
+  </main>
+
+  <!-- Bitácora: todo lo que salió al aire -->
+  <main class="bitacora" id="vista-bitacora" hidden>
+    <div class="prog-barra">
+      <div class="prog-titulo">
+        <h2>Bitácora de emisión</h2>
+        <p id="bit-resumen" class="tenue"></p>
+      </div>
+      <input id="bit-fecha" type="date">
+      <select id="bit-tipo">
+        <option value="">Todo</option>
+        <option value="cancion">Canciones</option>
+        <option value="anuncio">Anuncios</option>
+        <option value="locutor">Locutor</option>
+      </select>
+      <input id="bit-buscar" type="search" placeholder="Buscar…">
+      <button id="bit-recargar" class="sec" title="Volver a leer">↻</button>
+      <a id="bit-csv" class="boton" download>Descargar CSV</a>
+    </div>
+    <article class="tarjeta">
+      <div class="tabla-env">
+        <table class="tabla" id="bit-tabla"></table>
+      </div>
+    </article>
+  </main>
+
+  <!-- Configuración: estación, IA, voz, WhatsApp, límites y carpetas -->
+  <dialog id="dlg-config" class="dlg-config" aria-labelledby="dlg-config-titulo">
+    <div class="dlg-config-cab">
+      <div>
+        <h1 id="dlg-config-titulo">⚙ Configuración</h1>
+        <p class="tenue">Los cambios se aplican al momento, sin reiniciar. Lo que guardes aquí manda sobre el archivo .env.</p>
+      </div>
+      <form method="dialog"><button class="sec" aria-label="Cerrar la configuración">✕ Cerrar</button></form>
+    </div>
+
+    <div class="config-rejilla">
+      <form class="tarjeta config" data-seccion="estacion">
+        <h3>Estación <span class="origen-seccion"></span></h3>
+        <label>Nombre de la estación <input name="nombre" maxlength="80" required></label>
+        <label>Lema <input name="lema" maxlength="120"></label>
+        <label>Nombre del locutor <input name="locutor" maxlength="40"> <small>Vacío: el locutor no se presenta con nombre.</small></label>
+        <label>WhatsApp de cabina <input name="numeroCabina" inputmode="tel" maxlength="25" placeholder="5215512345678"> <small>El locutor invita de vez en cuando a escribir a este número.</small></label>
+        <label>Ciudad para el clima <input name="ciudad" maxlength="100" placeholder="Zacatlán, Puebla"> <small id="cfg-lugar">El panel muestra temperatura, humedad y viento, y el locutor los dice al dar la hora.</small></label>
+        <label>Sitio para escuchar <input name="sitioWeb" maxlength="200" placeholder="mi-radio.mx/en-vivo"> <small>Se menciona al avisar a un oyente que ya suena su canción.</small></label>
+        <div class="config-botones">
+          <button type="submit">Guardar</button>
+          <button type="button" class="sec" data-accion="restablecer">Usar el .env</button>
+        </div>
+        <p class="config-estado" role="status"></p>
+      </form>
+
+      <form class="tarjeta config" data-seccion="ia">
+        <h3>Inteligencia artificial <span class="origen-seccion"></span></h3>
+        <p class="config-resumen"></p>
+        <label>Proveedor
+          <select name="proveedor">
+            <option value="">Automático (Claude si hay su clave; si no, Gemini)</option>
+            <option value="claude">Claude (Anthropic)</option>
+            <option value="gemini">Gemini (Google)</option>
+          </select>
+        </label>
+        <label>Clave de Anthropic
+          <span class="clave"><input name="anthropicKey" type="password" autocomplete="off" spellcheck="false"><button type="button" class="mini sec" data-quitar="anthropicKey">Quitar</button></span>
+        </label>
+        <label>Modelo de Claude <input name="modeloClaude" maxlength="80" spellcheck="false"></label>
+        <label>Clave de Gemini <small>(de Google AI Studio; la capa gratuita sirve para probar)</small>
+          <span class="clave"><input name="geminiKey" type="password" autocomplete="off" spellcheck="false"><button type="button" class="mini sec" data-quitar="geminiKey">Quitar</button></span>
+        </label>
+        <label>Modelo de Gemini <input name="modeloGemini" maxlength="80" spellcheck="false"></label>
+        <div class="config-botones">
+          <button type="submit">Guardar</button>
+          <button type="button" class="sec" data-probar="ia">Guardar y probar</button>
+          <button type="button" class="sec" data-accion="restablecer">Usar el .env</button>
+        </div>
+        <p class="config-estado" role="status"></p>
+      </form>
+
+      <form class="tarjeta config" data-seccion="voz">
+        <h3>Voz natural <span class="origen-seccion"></span></h3>
+        <p class="config-resumen"></p>
+        <label class="check"><input type="checkbox" name="encendida"> Usar la voz natural de Gemini (necesita la clave de Gemini)</label>
+        <label>Voz <input name="voz" list="voces-gemini" maxlength="40" spellcheck="false"></label>
+        <datalist id="voces-gemini">
+          <option value="Puck"></option><option value="Charon"></option><option value="Fenrir"></option><option value="Orus"></option>
+          <option value="Kore"></option><option value="Aoede"></option><option value="Leda"></option><option value="Zephyr"></option>
+        </datalist>
+        <label>Cómo debe sonar <textarea name="estilo" rows="2" maxlength="300"></textarea></label>
+        <label>Modelo de voz <input name="modelo" maxlength="80" spellcheck="false"></label>
+        <div class="config-botones">
+          <button type="submit">Guardar</button>
+          <button type="button" class="sec" data-probar="voz">Guardar y probar</button>
+          <button type="button" class="sec" data-accion="restablecer">Usar el .env</button>
+        </div>
+        <p class="config-estado" role="status"></p>
+      </form>
+
+      <form class="tarjeta config" data-seccion="whatsapp">
+        <h3>WhatsApp <span class="origen-seccion"></span></h3>
+        <p class="config-resumen"></p>
+        <label>Token de verificación del webhook <small>(una palabra que tú inventas y pones igual en Meta)</small>
+          <span class="clave"><input name="verifyToken" type="password" autocomplete="off" spellcheck="false"><button type="button" class="mini sec" data-quitar="verifyToken">Quitar</button></span>
+        </label>
+        <label>Clave secreta de la app (App Secret)
+          <span class="clave"><input name="appSecret" type="password" autocomplete="off" spellcheck="false"><button type="button" class="mini sec" data-quitar="appSecret">Quitar</button></span>
+        </label>
+        <label>Token de acceso <small>(para contestar a los oyentes)</small>
+          <span class="clave"><input name="token" type="password" autocomplete="off" spellcheck="false"><button type="button" class="mini sec" data-quitar="token">Quitar</button></span>
+        </label>
+        <label>ID del número de teléfono <input name="phoneNumberId" inputmode="numeric" maxlength="30" spellcheck="false"></label>
+        <label class="check"><input type="checkbox" name="responder"> Contestar automáticamente a los oyentes por WhatsApp</label>
+        <p class="tenue config-nota">El webhook escucha en esta PC en <code id="cfg-webhook"></code>. Exponlo a internet con el túnel (ver README).</p>
+        <div class="config-botones">
+          <button type="submit">Guardar</button>
+          <button type="button" class="sec" data-probar="whatsapp">Guardar y probar</button>
+          <button type="button" class="sec" data-accion="restablecer">Usar el .env</button>
+        </div>
+        <p class="config-estado" role="status"></p>
+      </form>
+
+      <form class="tarjeta config" data-seccion="limites">
+        <h3>Límites por oyente <span class="origen-seccion"></span></h3>
+        <label>Mensajes por número cada 10 minutos <input type="number" name="mensajes" min="1" max="100" step="1"> <small>Los demás se descartan sin pasar por la IA.</small></label>
+        <label>Minutos entre peticiones del mismo número <input type="number" name="minutosEntrePeticiones" min="0" max="1440" step="1"></label>
+        <label>Minutos antes de volver a poner una canción pedida <input type="number" name="minutosRepetirCancion" min="0" max="1440" step="1"></label>
+        <div class="config-botones">
+          <button type="submit">Guardar</button>
+          <button type="button" class="sec" data-accion="restablecer">Usar el .env</button>
+        </div>
+        <p class="config-estado" role="status"></p>
+      </form>
+
+      <section class="tarjeta">
+        <h3>Carpetas</h3>
+        <ul id="carpetas" class="carpetas"></ul>
+      </section>
+    </div>
+  </dialog>
+
+  <!-- Explorador para elegir la carpeta de música, cortinillas o anuncios -->
+  <dialog id="dlg-carpeta" class="dlg-carpeta" aria-labelledby="dlg-carpeta-titulo" aria-describedby="dlg-carpeta-ayuda" closedby="any">
+    <h1 id="dlg-carpeta-titulo">Elegir carpeta</h1>
+    <p id="dlg-carpeta-ayuda" class="tenue"></p>
+    <div class="exp-ruta">
+      <button type="button" id="exp-subir" class="sec" title="Subir a la carpeta de arriba" aria-label="Subir a la carpeta de arriba">⬆</button>
+      <input id="exp-ruta" aria-label="Ruta de la carpeta" spellcheck="false" autocomplete="off" placeholder="Escribe una ruta, por ejemplo D:\Radio\Musica" autofocus>
+      <button type="button" id="exp-ir" class="sec">Ir</button>
+    </div>
+    <div id="exp-unidades" class="exp-unidades"></div>
+    <p id="exp-error" class="mal" role="status"></p>
+    <ul id="exp-lista" class="exp-lista"></ul>
+    <form method="dialog" class="exp-botones">
+      <button value="" class="sec">Cancelar</button>
+      <button value="usar" id="exp-usar">Usar esta carpeta</button>
+    </form>
+  </dialog>
 
   <audio id="reproductor" preload="auto"></audio>
   <audio id="jingle" preload="auto"></audio>
+  <audio id="cartucho" preload="auto"></audio>
   <script src="app.js" type="module"></script>
 </body>
 </html>

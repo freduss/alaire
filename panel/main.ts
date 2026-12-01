@@ -10,24 +10,70 @@ import {
   escucharReproductor,
   leerAhora,
   pausarReanudar,
+  reproducirOReanudar,
   saltar,
+  tocarCartucho,
   salirAlAire,
   salirDelAire,
 } from "./reproductor.ts";
 import {
   acciones,
   pintarAire,
-  pintarCola,
-  pintarHistorial,
+  iniciarReloj,
+  pintarLista,
   pintarMensajes,
   pintarPrograma,
   pintarProgramacion,
+  pintarCartuchos,
+  pintarClima,
   pintarResultados,
   pintarServidor,
 } from "./vista.ts";
-import { cargarVoces, hablar, vozPara } from "./voz.ts";
+import { abrirBitacora, iniciarBitacora, refrescarBitacora } from "./bitacora.ts";
+import { cargarCarpetas, elegirCarpeta, iniciarCarpetas } from "./carpetas.ts";
+import { abrirConfiguracion, iniciarConfiguracion } from "./configuracion.ts";
+import { abrirPauta, iniciarPauta, refrescarPauta } from "./pauta.ts";
+import { abrirProgramacion, iniciarProgramacion } from "./programacion.ts";
+import { iniciarTema } from "./tema.ts";
+import { cargarVoces } from "./voz.ts";
 
-const TITULO = "Cabina · Locutor virtual";
+const TITULO = "Cabina · AlAire";
+
+// ---------------------------------------------------------------- Vistas (Cabina / Programación / Pauta / Bitácora)
+
+const VISTAS = ["cabina", "programacion", "pauta", "bitacora"] as const;
+type Vista = (typeof VISTAS)[number];
+let vista: Vista = "cabina";
+
+const ABRIR: Record<Vista, (() => Promise<void>) | null> = {
+  cabina: null,
+  programacion: abrirProgramacion,
+  pauta: abrirPauta,
+  bitacora: abrirBitacora,
+};
+
+/** La configuración es una ventana encima de lo que se esté viendo. */
+const abrirVentanaConfiguracion = () =>
+  Promise.all([abrirConfiguracion(), cargarCarpetas()]).catch((err: Error) => alert(`No se pudo abrir la configuración: ${err.message}`));
+
+/** Cambia de vista sin detener la música; la vista queda en la dirección (#pauta…) para recargar ahí. */
+function mostrarVista(nueva: Vista): void {
+  vista = nueva;
+  for (const v of VISTAS) $(`#vista-${v}`).hidden = v !== nueva;
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#vistas button")) b.classList.toggle("activa", b.dataset.vista === nueva);
+  history.replaceState(null, "", nueva === "cabina" ? location.pathname : `#${nueva}`);
+  ABRIR[nueva]?.().catch((err: Error) => alert(`No se pudo abrir el apartado: ${err.message}`));
+}
+
+let refrescando: ReturnType<typeof setTimeout> | undefined;
+/** Algo cambió al aire: la pauta (impactos de hoy) y la bitácora se vuelven a leer si están a la vista. */
+function refrescarApartado(): void {
+  clearTimeout(refrescando);
+  refrescando = setTimeout(() => {
+    if (vista === "pauta") refrescarPauta().catch((err) => console.warn(err));
+    if (vista === "bitacora") refrescarBitacora().catch((err) => console.warn(err));
+  }, 1000);
+}
 
 // ---------------------------------------------------------------- Datos del servidor
 
@@ -40,6 +86,7 @@ async function cargarEstado(): Promise<void> {
 async function cargarFonoteca(): Promise<void> {
   [estado.canciones, estado.jingles] = await Promise.all([api.canciones(), api.jingles()]);
   pintarResultados();
+  pintarCartuchos();
 }
 
 async function cargarProgramacion(): Promise<void> {
@@ -51,10 +98,10 @@ function aplicarEmision(foto: MapaEventos["emision"]): void {
   estado.emision = foto;
   $<HTMLSelectElement>("#cada-n").value = String(foto.cadaN);
   pintarPrograma();
-  pintarCola();
-  pintarHistorial();
+  pintarLista();
   // Al cambiar de programa (o de día) se marca el nuevo en la lista de hoy.
   if (cambioPrograma) cargarProgramacion().catch((err) => console.warn(err));
+  refrescarApartado();
 }
 
 async function cargarEmision(): Promise<void> {
@@ -92,8 +139,38 @@ function conectarEventos(): void {
   });
   escuchar(fuente, "mensaje", recibirMensaje);
   escuchar(fuente, "emision", aplicarEmision);
+  escuchar(fuente, "clima", pintarClima);
   escuchar(fuente, "config", ({ moderacion }) => ($<HTMLSelectElement>("#moderacion").value = moderacion));
   fuente.onerror = () => console.warn("Conexión de eventos perdida; reintentando…");
+}
+
+// ---------------------------------------------------------------- Pestañas del panel lateral (Mensajes, Fonoteca…)
+
+/** Pestañas con teclado: las flechas cambian de pestaña (la selección sigue al foco). */
+function enlazarPestanasLaterales(): void {
+  const lista = $("#pestanas-lat");
+  const pestanas = [...lista.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  const elegir = (elegida: HTMLButtonElement, enfocar: boolean) => {
+    for (const p of pestanas) {
+      const sel = p === elegida;
+      p.setAttribute("aria-selected", String(sel));
+      p.tabIndex = sel ? 0 : -1;
+      $(`#${p.dataset.panel}`).hidden = !sel;
+    }
+    if (enfocar) elegida.focus();
+  };
+  lista.onclick = (e) => {
+    const p = (e.target as HTMLElement).closest<HTMLButtonElement>('[role="tab"]');
+    if (p) elegir(p, false);
+  };
+  lista.onkeydown = (e) => {
+    const i = pestanas.indexOf(document.activeElement as HTMLButtonElement);
+    if (i === -1) return;
+    const destino = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: pestanas.length - 1 }[e.key];
+    if (destino === undefined) return;
+    e.preventDefault();
+    elegir(pestanas[(destino + pestanas.length) % pestanas.length]!, true);
+  };
 }
 
 // ---------------------------------------------------------------- Controles
@@ -120,7 +197,13 @@ function enlazarControles(): void {
   acciones.leerAhora = (m) => void leerAhora(m).catch((err: Error) => alert(err.message));
 
   $("#btn-aire").onclick = () => (estado.alAire ? salirDelAire() : void salirAlAire());
+  $("#btn-play").onclick = reproducirOReanudar;
   $("#btn-pausa").onclick = pausarReanudar;
+  $("#btn-stop").onclick = () => {
+    if (estado.alAire && confirm("¿Sacar la estación del aire?")) salirDelAire();
+  };
+  acciones.tocarCartucho = (c) => void tocarCartucho(c);
+  iniciarTema();
   $("#btn-saltar").onclick = saltar;
 
   enlazarRango("#volumen", ajustes.volumen, (v) => {
@@ -143,19 +226,61 @@ function enlazarControles(): void {
   moderacion.onchange = () => api.moderacion(moderacion.value as Moderacion).catch((err) => console.warn(err));
 
   const textoLibre = $<HTMLTextAreaElement>("#texto-libre");
+  const aviso = $("#decir-estado");
+  /** Dice un texto avisando junto a los botones qué está pasando (preparar la voz puede tardar unos segundos). */
+  const decirConAviso = async (texto: string, boton: HTMLButtonElement) => {
+    boton.disabled = true;
+    aviso.textContent = "Preparando la voz…";
+    try {
+      await decirAhora(texto, undefined, () => (aviso.textContent = "🔊 Diciéndolo al aire…"));
+      aviso.textContent = "";
+    } catch (err) {
+      aviso.textContent = `No se pudo decir: ${(err as Error).message}`;
+    } finally {
+      boton.disabled = false;
+    }
+  };
   $("#btn-decir").onclick = () => {
     const t = textoLibre.value.trim();
+    if (!t) {
+      aviso.textContent = "Escribe arriba lo que quieres que diga el locutor.";
+      textoLibre.focus();
+      return;
+    }
     textoLibre.value = "";
-    void decirAhora(t);
+    void decirConAviso(t, $<HTMLButtonElement>("#btn-decir"));
   };
-  $("#btn-probar").onclick = async () => {
+  $("#btn-probar").onclick = () => {
     const t = `Hola, soy el locutor virtual de ${estado.servidor?.estacion || "la estación"}. ¡Qué gusto acompañarte!`;
-    void hablar(t, {}, await vozPara(t));
+    void decirConAviso(t, $<HTMLButtonElement>("#btn-probar"));
   };
   $("#btn-reescanear").onclick = async () => {
     await api.reescanear();
     await Promise.all([cargarEstado(), cargarFonoteca(), cargarProgramacion()]);
   };
+  enlazarPestanasLaterales();
+  $("#vistas").onclick = (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button");
+    if (VISTAS.includes(b?.dataset.vista as Vista)) mostrarVista(b!.dataset.vista as Vista);
+  };
+  $("#btn-editar-programacion").onclick = () => mostrarVista("programacion");
+  // Después de guardar se refresca "Programación de hoy"; la fila nueva llega sola por SSE.
+  iniciarProgramacion(() => void cargarProgramacion().catch((err) => console.warn(err)));
+  iniciarPauta();
+  // Al guardar la configuración cambian los indicadores de la barra (IA, WhatsApp) y las voces disponibles.
+  iniciarConfiguracion(() => void cargarEstado().catch((err) => console.warn(err)));
+  $("#btn-config").onclick = () => void abrirVentanaConfiguracion();
+  acciones.abrirConfiguracion = () => void abrirVentanaConfiguracion();
+  acciones.elegirCarpeta = elegirCarpeta;
+  // Al cambiar una carpeta se releen los totales, la fonoteca y lo que dependa de ella.
+  iniciarCarpetas((tipo) => {
+    const recargas: Array<Promise<void>> = [cargarEstado()];
+    if (tipo === "musica") recargas.push(cargarFonoteca(), cargarProgramacion());
+    if (tipo === "jingles") recargas.push(cargarFonoteca());
+    if (vista === "pauta") recargas.push(refrescarPauta());
+    Promise.all(recargas).catch((err) => console.warn(err));
+  });
+  iniciarBitacora();
   $("#buscar").oninput = pintarResultados;
   $("#pestanas").onclick = (e) => {
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button");
@@ -183,11 +308,21 @@ function enlazarControles(): void {
 speechSynthesis.onvoiceschanged = cargarVoces;
 cargarVoces();
 enlazarControles();
+const inicial = location.hash.slice(1) as Vista;
+if (inicial !== "cabina" && VISTAS.includes(inicial)) mostrarVista(inicial);
+if (location.hash === "#configuracion") void abrirVentanaConfiguracion();
+// Si se cambia el # de la dirección a mano (por ejemplo, #pauta), se abre ese apartado.
+window.addEventListener("hashchange", () => {
+  const v = (location.hash.slice(1) || "cabina") as Vista;
+  if (VISTAS.includes(v) && v !== vista) mostrarVista(v);
+});
 escucharReproductor();
 aplicarVolumen();
 pintarAire();
-pintarCola();
-await Promise.all([cargarEstado(), cargarFonoteca(), cargarEmision(), cargarProgramacion()]);
+pintarLista();
+iniciarReloj();
+await Promise.all([cargarEstado(), cargarFonoteca(), cargarEmision(), cargarProgramacion(), cargarCarpetas()]);
+api.clima().then(pintarClima).catch((err) => console.warn(err));
 await cargarMensajes();
 pintarMensajes();
 conectarEventos();

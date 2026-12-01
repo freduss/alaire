@@ -95,3 +95,15 @@ export async function enviarTexto(para: string, cuerpo: string): Promise<void> {
     throw new Error(`WhatsApp respondió ${res.status}: ${await res.text()}`);
   }
 }
+
+/** Comprueba el token y el ID del número consultando el número en Meta. Devuelve cómo se ve el número. */
+export async function probarConexion(): Promise<string> {
+  if (!cfg.token || !cfg.phoneNumberId) throw new Error("Faltan el token de acceso y el ID del número.");
+  const res = await fetch(
+    `https://graph.facebook.com/${cfg.versionGraph}/${cfg.phoneNumberId}?fields=display_phone_number,verified_name`,
+    { headers: { Authorization: `Bearer ${cfg.token}` }, signal: AbortSignal.timeout(15_000) },
+  );
+  const datos = (await res.json().catch(() => ({}))) as { display_phone_number?: string; verified_name?: string; error?: { message?: string } };
+  if (!res.ok) throw new Error(datos.error?.message ?? `Meta respondió ${res.status}`);
+  return [datos.display_phone_number, datos.verified_name].filter(Boolean).join(" · ") || "Conexión correcta";
+}

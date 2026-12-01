@@ -1,7 +1,7 @@
 {
-  "name": "locutor-virtual",
+  "name": "alaire",
   "version": "1.0.0",
-  "description": "Locutor virtual para estaciones de radio: lee mensajes de WhatsApp, presenta y pone canciones.",
+  "description": "AlAire: software de radio con locutor virtual, programación por horario y mensajes de WhatsApp.",
   "license": "MIT",
   "private": true,
   "type": "module",
