@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cabina · Locutor virtual</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="barra">
+    <div class="marca">
+      <span class="logo">🎙️</span>
+      <div>
+        <h1 id="nombre-estacion">Locutor virtual</h1>
+        <p>Locutor virtual · cabina</p>
+      </div>
+    </div>
+    <div class="chips" id="chips"></div>
+    <button id="btn-aire" class="btn-aire">▶ Salir al aire</button>
+  </header>
+
+  <main class="rejilla">
+    <!-- Columna 1: al aire + locutor -->
+    <section class="col">
+      <article class="tarjeta al-aire">
+        <div class="etiqueta"><span id="punto-aire" class="punto"></span> <span id="estado-aire">Fuera del aire</span></div>
+        <p id="programa-actual" class="programa-actual">Rotación general</p>
+        <h2 id="titulo-actual">—</h2>
+        <p id="artista-actual" class="tenue">Pulsa “Salir al aire” para empezar</p>
+        <p id="pedida-actual" class="pedida" hidden></p>
+        <div class="progreso"><div id="barra-progreso"></div></div>
+        <div class="tiempos"><span id="t-actual">0:00</span><span id="t-total">0:00</span></div>
+        <div class="controles">
+          <button id="btn-pausa" title="Pausar / reanudar">⏯</button>
+          <button id="btn-saltar" title="Siguiente canción (con locutor)">⏭</button>
+          <label class="volumen">🔊 <input id="volumen" type="range" min="0" max="1" step="0.01" value="1"></label>
+        </div>
+      </article>
+
+      <article class="tarjeta">
+        <h3>Locutor</h3>
+        <div id="locutor-estado" class="locutor-estado">En silencio</div>
+        <p id="ultimo-guion" class="guion tenue">Aquí verás lo que dice el locutor.</p>
+        <label>Voz
+          <select id="voz"></select>
+        </label>
+        <div class="dos">
+          <label>Velocidad <input id="velocidad" type="range" min="0.7" max="1.4" step="0.05" value="1"></label>
+          <label>Tono <input id="tono" type="range" min="0.6" max="1.4" step="0.05" value="1"></label>
+        </div>
+        <textarea id="texto-libre" rows="2" placeholder="Escribe algo para que el locutor lo diga ahora…"></textarea>
+        <div class="fila">
+          <button id="btn-decir">🗣 Decir ahora</button>
+          <button id="btn-probar" class="sec">Probar voz</button>
+        </div>
+      </article>
+
+      <article class="tarjeta">
+        <h3>Ajustes de programación</h3>
+        <label>El locutor habla cada
+          <select id="cada-n">
+            <option value="1">1 canción</option>
+            <option value="2" selected>2 canciones</option>
+            <option value="3">3 canciones</option>
+            <option value="4">4 canciones</option>
+          </select>
+          <small class="tenue">(antes si hay mensajes o peticiones)</small>
+        </label>
+        <label class="check"><input id="voz-sobre-intro" type="checkbox" checked> Hablar sobre el inicio de la siguiente canción</label>
+        <label class="check"><input id="usar-jingle" type="checkbox"> Cortinilla antes de cada intervención</label>
+        <label>Moderación de mensajes
+          <select id="moderacion">
+            <option value="auto">Automática (Claude aprueba lo apto)</option>
+            <option value="manual">Manual (yo apruebo cada mensaje)</option>
+          </select>
+        </label>
+        <button id="btn-reescanear" class="sec">↻ Volver a leer música y programación</button>
+      </article>
+
+      <article class="tarjeta">
+        <h3>Programación de hoy</h3>
+        <ul id="programacion-avisos" class="avisos"></ul>
+        <ol id="programacion" class="lista compacta"></ol>
+      </article>
+    </section>
+
+    <!-- Columna 2: cola -->
+    <section class="col">
+      <article class="tarjeta">
+        <h3>Sigue en la fila</h3>
+        <ol id="cola" class="lista"></ol>
+      </article>
+      <article class="tarjeta">
+        <h3>Fonoteca</h3>
+        <input id="buscar" type="search" placeholder="Buscar artista o canción…">
+        <ul id="resultados" class="lista compacta"></ul>
+      </article>
+      <article class="tarjeta">
+        <h3>Ya sonó</h3>
+        <ol id="historial" class="lista compacta tenue"></ol>
+      </article>
+    </section>
+
+    <!-- Columna 3: mensajes -->
+    <section class="col">
+      <article class="tarjeta">
+        <h3>Mensajes de WhatsApp</h3>
+        <div class="pestanas" id="pestanas">
+          <button data-filtro="aprobado" class="activa">Por leer <span></span></button>
+          <button data-filtro="pendiente">Revisar <span></span></button>
+          <button data-filtro="leido">Leídos <span></span></button>
+          <button data-filtro="rechazado">Rechazados <span></span></button>
+        </div>
+        <ul id="mensajes" class="mensajes"></ul>
+      </article>
+      <article class="tarjeta">
+        <h3>Capturar mensaje a mano</h3>
+        <input id="m-nombre" placeholder="Nombre (opcional)">
+        <textarea id="m-texto" rows="2" placeholder="Ej. Saludos a mi mamá, ¿me ponen algo de Los Ángeles Azules?"></textarea>
+        <button id="btn-capturar">Agregar</button>
+      </article>
+    </section>
+  </main>
+
+  <audio id="reproductor" preload="auto"></audio>
+  <audio id="jingle" preload="auto"></audio>
+  <script src="app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,46 @@
+{
+  "zonaHoraria": "America/Mexico_City",
+  "separacionArtista": 3,
+  "identificarCadaHora": true,
+  "programas": [
+    {
+      "nombre": "Despertar Ranchero",
+      "descripcion": "Rancheras y mariachi para empezar el día",
+      "dias": ["lun", "mar", "mie", "jue", "vie"],
+      "inicio": "06:00",
+      "fin": "10:00",
+      "carpetas": ["Rancheras", "Mariachi"]
+    },
+    {
+      "nombre": "Cumbia y Sabor",
+      "descripcion": "Cumbias para la mañana",
+      "dias": ["lun", "mar", "mie", "jue", "vie"],
+      "inicio": "10:00",
+      "fin": "14:00",
+      "carpetas": ["Cumbias"],
+      "artistas": ["Los Ángeles Azules", "Selena"]
+    },
+    {
+      "nombre": "Fin de Semana Familiar",
+      "descripcion": "Lo más pedido del fin de semana",
+      "dias": ["sab", "dom"],
+      "inicio": "08:00",
+      "fin": "14:00",
+      "carpetas": ["Cumbias", "Rancheras", "Banda"]
+    },
+    {
+      "nombre": "Regional Mexicano",
+      "descripcion": "Banda y norteño toda la tarde",
+      "inicio": "14:00",
+      "fin": "20:00",
+      "carpetas": ["Banda", "Norteño"]
+    },
+    {
+      "nombre": "Románticas de la Noche",
+      "descripcion": "Baladas y boleros para la noche",
+      "inicio": "20:00",
+      "fin": "02:00",
+      "carpetas": ["Románticas"]
+    }
+  ]
+}

@@ -1,0 +1,469 @@
+// Estado de la emisión: lo que suena, la fila, el historial y cuándo habla el locutor.
+// Vive en el servidor para que sobreviva a recargas del panel y para que otras partes
+// (por ejemplo las respuestas de WhatsApp) sepan qué está al aire.
+// El navegador solo reproduce: pide la siguiente canción y avisa cuándo preparar el guion.
+//
+// La música de rotación sale del programa en curso (programacion.ts); si no hay programa,
+// de toda la fonoteca. Las peticiones y lo que agrega el operador se respetan siempre.
+import type { ArchivoJson } from "./almacen.ts";
+import { normalizar, type Biblioteca } from "./biblioteca.ts";
+import type { Programador } from "./programacion.ts";
+import {
+  VALORES_CADA_N,
+  type CadaN,
+  type Cancion,
+  type FotoEmision,
+  type Guion,
+  type ItemCola,
+  type Mensaje,
+  type PeticionGuion,
+  type Plan,
+  type ProgramaInfo,
+  type RespuestaSiguiente,
+  type ResultadoPeticion,
+  type TipoIntervencion,
+} from "./tipos.ts";
+
+const TAM_COLA = 6;
+const MAX_HISTORIAL = 100;
+const MAX_MENSAJES_POR_INTERVENCION = 3;
+
+/** Lo que se guarda en disco. */
+export interface EstadoGuardado {
+  actual: ItemCola | null;
+  cola: ItemCola[];
+  historial: ItemCola[];
+  desdeIntervencion: number;
+  cadaN: CadaN;
+  uid: number;
+  programaAnunciado?: string | null;
+  horaAnunciada?: string | null;
+}
+
+export interface DependenciasEmision {
+  musica: Biblioteca;
+  programador: Programador;
+  /** Devuelve los mensajes actuales. */
+  mensajes: () => readonly Mensaje[];
+  /** Escribe un guion. Nunca debe rechazar: si falla, devuelve una plantilla. */
+  guion: (peticion: PeticionGuion) => Promise<Guion>;
+  archivo: ArchivoJson<EstadoGuardado>;
+  alCambiar?: (foto: FotoEmision) => void;
+  /** Se llama cuando empieza a sonar una petición (para avisarle al oyente). */
+  alSonarPeticion?: (item: ItemCola) => void;
+  /** Minutos antes de que una canción pueda volver a pedirse. */
+  minutosRepetirCancion?: number;
+  /** Reloj; se puede cambiar en pruebas. */
+  ahora?: () => Date;
+}
+
+/** Qué decirle al locutor sobre una petición que no se formó en la fila. */
+const NOTA_PETICION: Partial<Record<ResultadoPeticion["estado"], (quien: string, pedida: string) => string>> = {
+  no_encontrada: (q, p) => `${q} pidió ${p}, pero no la tenemos en la fonoteca; discúlpate brevemente.`,
+  ya_en_fila: (q, p) => `${q} pidió ${p}, que ya está en la fila; dile que ya viene.`,
+  sono_hace_poco: (q, p) => `${q} pidió ${p}, pero sonó hace poco; dile que la pondremos más tarde.`,
+  limite: (q) => `${q} pidió otra canción, pero ya tiene una petición reciente; lee su mensaje sin prometer la canción.`,
+};
+
+/** Un guion con el contexto para el que se escribió. */
+interface PlanEscrito {
+  plan: Plan;
+  programa: string | null;
+  claveHora: string;
+}
+
+interface Preparado {
+  /** uid de la canción que el guion presenta. */
+  siguienteUid: number | undefined;
+  programa: string | null;
+  claveHora: string;
+  promesa: Promise<PlanEscrito | null>;
+}
+
+const esCadaN = (n: unknown): n is CadaN => VALORES_CADA_N.includes(n as CadaN);
+const esRotacion = (c: ItemCola) => c.fuente === "rotacion" || (!c.fuente && !c.msgId);
+const al = <T>(arr: readonly T[]): T | undefined => arr[Math.floor(Math.random() * arr.length)];
+
+export class Emision {
+  readonly #d: DependenciasEmision;
+  readonly #ahora: () => Date;
+
+  alAire = false;
+  /** Programa en curso según el horario. */
+  programa: ProgramaInfo | null = null;
+  #cancionesPrograma: Cancion[] = [];
+  actual: ItemCola | null = null;
+  cola: ItemCola[] = [];
+  historial: ItemCola[] = [];
+  desdeIntervencion = 0;
+  cadaN: CadaN = 2;
+  #uid = 0;
+  /** Último programa y hora que el locutor presentó, para no repetirlos. */
+  #programaAnunciado: string | null = null;
+  #horaAnunciada: string | null = null;
+
+  #preparado: Preparado | null = null;
+  #avanzando: Promise<RespuestaSiguiente> | null = null;
+
+  constructor(dependencias: DependenciasEmision) {
+    this.#d = dependencias;
+    this.#ahora = dependencias.ahora ?? (() => new Date());
+  }
+
+  // ---------------------------------------------------------------- Persistencia
+
+  async cargar(): Promise<void> {
+    const d = await this.#d.archivo.leer();
+    if (d) {
+      this.cola = Array.isArray(d.cola) ? d.cola : [];
+      this.historial = Array.isArray(d.historial) ? d.historial : [];
+      this.desdeIntervencion = Number(d.desdeIntervencion) || 0;
+      this.cadaN = esCadaN(d.cadaN) ? d.cadaN : 2;
+      this.#uid = Number(d.uid) || 0;
+      this.#programaAnunciado = d.programaAnunciado ?? null;
+      this.#horaAnunciada = d.horaAnunciada ?? null;
+      // Lo que sonaba al apagar vuelve al frente de la fila.
+      if (d.actual) this.cola.unshift(d.actual);
+    }
+    // Quita canciones que ya no están en la carpeta.
+    this.cola = this.cola.filter((c) => this.#d.musica.porId(c.id));
+    // Si al apagar sonaba otro programa, su rotación sale de la fila.
+    if (!this.revisarPrograma()) this.#rellenar();
+  }
+
+  #guardar(): void {
+    this.#d.archivo.guardar({
+      actual: this.actual,
+      cola: this.cola,
+      historial: this.historial.slice(0, 50),
+      desdeIntervencion: this.desdeIntervencion,
+      cadaN: this.cadaN,
+      uid: this.#uid,
+      programaAnunciado: this.#programaAnunciado,
+      horaAnunciada: this.#horaAnunciada,
+    });
+  }
+
+  foto(): FotoEmision {
+    return {
+      alAire: this.alAire,
+      programa: this.programa,
+      actual: this.actual,
+      cola: this.cola,
+      historial: this.historial.slice(0, 30),
+      cadaN: this.cadaN,
+    };
+  }
+
+  #cambio(): void {
+    this.#guardar();
+    this.#d.alCambiar?.(this.foto());
+  }
+
+  // ---------------------------------------------------------------- Programa en curso
+
+  /**
+   * Revisa qué programa toca según la hora. Si cambió (o con `forzar`, por ejemplo al releer
+   * la programación), quita de la fila la rotación del programa anterior y la vuelve a llenar.
+   * Devuelve true si hubo cambio.
+   */
+  revisarPrograma({ forzar = false } = {}): boolean {
+    const enCurso = this.#d.programador.enCurso(this.#ahora());
+    const nombre = enCurso?.info.nombre ?? null;
+    const cambio = nombre !== (this.programa?.nombre ?? null);
+    this.programa = enCurso?.info ?? null;
+    this.#cancionesPrograma = enCurso?.canciones ?? [];
+    if (!cambio && !forzar) return false;
+    this.cola = this.cola.filter((c) => !esRotacion(c) || (!forzar && (c.programa ?? null) === nombre));
+    this.#rellenar();
+    this.#cambio();
+    return true;
+  }
+
+  // ---------------------------------------------------------------- Fila
+
+  #rellenar(): void {
+    const programa = this.programa?.nombre ?? null;
+    // Si el programa no tiene canciones (carpetas mal escritas), se usa toda la fonoteca.
+    const usaPrograma = this.#cancionesPrograma.length > 0;
+    const fuente = usaPrograma ? this.#cancionesPrograma : this.#d.musica.todas();
+    if (!fuente.length) return;
+
+    // Lo que sonó y lo que ya está en fila, en orden de emisión (lo más reciente al final).
+    const secuencia = [...this.historial.slice(0, 30).reverse(), ...(this.actual ? [this.actual] : []), ...this.cola];
+    const cuantasRecientes = Math.min(30, Math.floor(fuente.length / 2));
+    const separacion = this.#d.programador.separacionArtista;
+
+    // Para cada lugar se elige al azar entre las canciones que menos rompen las reglas.
+    // Con pocas canciones no siempre se pueden cumplir todas; lo más grave es duplicar en la fila,
+    // luego repetir una que sonó hace poco y al final repetir artista.
+    while (this.cola.length < TAM_COLA) {
+      const enFila = new Set(this.cola.map((c) => c.id));
+      const recientes = new Set(secuencia.slice(-cuantasRecientes).map((c) => c.id));
+      const artistas = secuencia.slice(-separacion).map((c) => normalizar(c.artista));
+      const penalizacion = (c: Cancion) => {
+        let p = 0;
+        if (enFila.has(c.id)) p += 8;
+        if (recientes.has(c.id)) p += 4;
+        const artista = normalizar(c.artista);
+        if (separacion && artista) {
+          const distancia = artistas.length - artistas.lastIndexOf(artista);
+          if (distancia <= artistas.length) p += distancia === 1 ? 2 : 1;
+        }
+        return p;
+      };
+      let mejores: Cancion[] = [];
+      let minimo = Infinity;
+      for (const c of fuente) {
+        const p = penalizacion(c);
+        if (p < minimo) [minimo, mejores] = [p, [c]];
+        else if (p === minimo) mejores.push(c);
+      }
+      // Con pocas opciones, primero el artista con más canciones disponibles: así sus repeticiones
+      // quedan espaciadas y no se acorrala al final. Con muchas opciones se elige al azar, para no
+      // favorecer a los artistas con más canciones.
+      const disponibles = fuente.filter((x) => !enFila.has(x.id) && !recientes.has(x.id));
+      if (disponibles.length <= TAM_COLA * 2) {
+        const porArtista = new Map<string, number>();
+        for (const x of disponibles) porArtista.set(normalizar(x.artista), (porArtista.get(normalizar(x.artista)) ?? 0) + 1);
+        const cuenta = (x: Cancion) => porArtista.get(normalizar(x.artista)) ?? 0;
+        const maximo = Math.max(...mejores.map(cuenta));
+        mejores = mejores.filter((x) => cuenta(x) === maximo);
+      }
+      const c = al(mejores);
+      if (!c) return;
+      const item: ItemCola = { ...c, uid: ++this.#uid, fuente: "rotacion", programa: usaPrograma ? programa : null };
+      this.cola.push(item);
+      secuencia.push(item);
+    }
+  }
+
+  /** Lugar en la fila (1 = la siguiente) del primer elemento que cumpla, o undefined. */
+  posicion(cumple: (c: ItemCola) => boolean): number | undefined {
+    const i = this.cola.findIndex(cumple);
+    return i === -1 ? undefined : i + 1;
+  }
+
+  /**
+   * Forma la canción que pidió un oyente. No la duplica si ya está en la fila (salvo como rotación,
+   * que se reemplaza por la petición) ni la repite si sonó hace poco.
+   */
+  encolarPeticion(msg: Mensaje): ResultadoPeticion {
+    if (!msg.cancion) return { estado: "no_encontrada" };
+    const propia = this.posicion((c) => c.msgId === msg.id);
+    if (propia) return { estado: "en_fila", posicion: propia };
+    if (this.actual?.msgId === msg.id) return { estado: "en_fila" };
+
+    const { id } = msg.cancion;
+    const formada = this.posicion((c) => c.id === id && !esRotacion(c));
+    if (formada) return { estado: "ya_en_fila", posicion: formada };
+    const minutos = this.#d.minutosRepetirCancion ?? 60;
+    const desde = this.#ahora().getTime() - minutos * 60_000;
+    const sonoHacePoco = [this.actual, ...this.historial].some(
+      (c) => c?.id === id && (c === this.actual || (c.sonoEn !== undefined && Date.parse(c.sonoEn) >= desde)),
+    );
+    if (sonoHacePoco) return { estado: "sono_hace_poco" };
+
+    // Quita la misma canción si ya estaba en la fila como rotación normal.
+    this.cola = this.cola.filter((c) => c.id !== id || !esRotacion(c));
+    const item: ItemCola = {
+      ...msg.cancion,
+      uid: ++this.#uid,
+      fuente: "peticion",
+      msgId: msg.id,
+      pedidaPor: msg.analisis?.nombre_al_aire || msg.nombre || "un oyente",
+      dedicatoria: msg.analisis?.dedicatoria || "",
+    };
+    // Las peticiones van después de otras peticiones y antes de lo demás.
+    const pos = this.cola.findIndex((c) => !c.msgId);
+    if (pos === -1) this.cola.push(item);
+    else this.cola.splice(pos, 0, item);
+    this.#cambio();
+    return { estado: "en_fila", posicion: this.posicion((c) => c.uid === item.uid) };
+  }
+
+  quitarPeticion(msgId: string): void {
+    const antes = this.cola.length;
+    this.cola = this.cola.filter((c) => c.msgId !== msgId);
+    if (this.cola.length === antes) return;
+    this.#rellenar();
+    this.#cambio();
+  }
+
+  agregar(id: string, { alFrente = false } = {}): boolean {
+    const c = this.#d.musica.porId(id);
+    if (!c) return false;
+    const item: ItemCola = { ...c, uid: ++this.#uid, fuente: "operador" };
+    if (alFrente) this.cola.unshift(item);
+    else this.cola.push(item);
+    this.#cambio();
+    return true;
+  }
+
+  mover(uid: number, d: 1 | -1): boolean {
+    const i = this.cola.findIndex((c) => c.uid === uid);
+    const j = i + d;
+    if (i === -1 || j < 0 || j >= this.cola.length) return false;
+    const [c] = this.cola.splice(i, 1);
+    this.cola.splice(j, 0, c!);
+    this.#cambio();
+    return true;
+  }
+
+  quitar(uid: number): boolean {
+    const i = this.cola.findIndex((c) => c.uid === uid);
+    if (i === -1) return false;
+    this.cola.splice(i, 1);
+    this.#rellenar();
+    this.#cambio();
+    return true;
+  }
+
+  ajustar({ cadaN }: { cadaN: unknown }): void {
+    if (esCadaN(cadaN)) this.cadaN = cadaN;
+    this.#cambio();
+  }
+
+  // ---------------------------------------------------------------- Aire
+
+  entrar(): void {
+    this.alAire = true;
+    if (!this.revisarPrograma()) {
+      this.#rellenar();
+      this.#cambio();
+    }
+  }
+
+  salir(): void {
+    if (!this.alAire && !this.#preparado) return;
+    this.alAire = false;
+    this.#preparado = null;
+    this.#cambio();
+  }
+
+  /** Decide si el locutor entra antes de la siguiente canción y escribe el guion. null si no toca hablar. */
+  async #planear(
+    anterior: ItemCola | null,
+    { tipo = "transicion", forzar = false }: { tipo?: TipoIntervencion; forzar?: boolean } = {},
+  ): Promise<PlanEscrito | null> {
+    const siguiente = this.cola[0] ?? null;
+    const programa = this.programa;
+    const { claveHora } = this.#d.programador.momento(this.#ahora());
+    const inicioPrograma = Boolean(programa) && programa?.nombre !== this.#programaAnunciado;
+    const identificarHora = this.#d.programador.identificarCadaHora && claveHora !== this.#horaAnunciada;
+
+    const aprobados = this.#d
+      .mensajes()
+      .filter((m) => m.estado === "aprobado" && m.analisis)
+      .sort((a, b) => a.recibido.localeCompare(b.recibido));
+    const enFila = new Set(this.cola.map((c) => c.msgId).filter(Boolean));
+    const ligados = aprobados.filter((m) => siguiente?.msgId === m.id);
+    const sueltos = aprobados.filter((m) => !enFila.has(m.id));
+    const leer = [...ligados, ...sueltos.slice(0, Math.max(0, MAX_MENSAJES_POR_INTERVENCION - ligados.length))];
+
+    const toca =
+      forzar ||
+      tipo === "apertura" ||
+      inicioPrograma ||
+      identificarHora ||
+      leer.length > 0 ||
+      Boolean(siguiente?.pedidaPor) ||
+      this.desdeIntervencion + 1 >= this.cadaN;
+    if (!toca) return null;
+
+    const notas = leer.flatMap((m) => {
+      const a = m.analisis;
+      if (!a?.es_peticion || m.id === siguiente?.msgId) return [];
+      // Mensajes de versiones anteriores no traen `peticion`: sin canción es que no se encontró.
+      const estadoPeticion = m.peticion?.estado ?? (m.cancion ? "en_fila" : "no_encontrada");
+      const nota = NOTA_PETICION[estadoPeticion];
+      const pedida = [a.peticion_titulo, a.peticion_artista].filter(Boolean).join(" de ") || "una canción";
+      return nota ? [nota(a.nombre_al_aire || "Un oyente", pedida)] : [];
+    });
+
+    const mensajeIds = leer.map((m) => m.id);
+    const r = await this.#d.guion({
+      tipo,
+      anterior: anterior && { titulo: anterior.titulo, artista: anterior.artista },
+      siguiente: siguiente && {
+        titulo: siguiente.titulo,
+        artista: siguiente.artista,
+        pedidaPor: siguiente.pedidaPor,
+        dedicatoria: siguiente.dedicatoria,
+      },
+      mensajeIds,
+      notas,
+      programa: programa && { nombre: programa.nombre, descripcion: programa.descripcion },
+      inicioPrograma,
+      identificarHora,
+    });
+    return { plan: { ...r, mensajeIds }, programa: programa?.nombre ?? null, claveHora };
+  }
+
+  /** El reproductor avisa que a la canción `uid` le queda poco: se escribe el guion por adelantado. */
+  preparar(uid: number): void {
+    if (!this.alAire || this.#avanzando || this.#preparado) return;
+    if (!this.actual || this.actual.uid !== uid) return;
+    this.#preparado = {
+      siguienteUid: this.cola[0]?.uid,
+      programa: this.programa?.nombre ?? null,
+      claveHora: this.#d.programador.momento(this.#ahora()).claveHora,
+      promesa: this.#planear(this.actual),
+    };
+  }
+
+  /** Pasa a la siguiente canción. Llamadas simultáneas reciben la misma respuesta. */
+  siguiente({ tipo = "transicion", forzar = false }: { tipo?: TipoIntervencion; forzar?: boolean } = {}): Promise<RespuestaSiguiente> {
+    this.#avanzando ??= this.#siguiente(tipo, forzar).finally(() => {
+      this.#avanzando = null;
+    });
+    return this.#avanzando;
+  }
+
+  async #siguiente(tipo: TipoIntervencion, forzar: boolean): Promise<RespuestaSiguiente> {
+    this.alAire = true;
+    const anterior = tipo === "apertura" ? null : this.actual;
+    if (anterior) {
+      this.historial.unshift(anterior);
+      this.historial.length = Math.min(this.historial.length, MAX_HISTORIAL);
+    }
+    this.actual = null;
+    this.revisarPrograma();
+    this.#rellenar();
+
+    const preparado = tipo === "apertura" ? null : this.#preparado;
+    this.#preparado = null;
+    const vigente =
+      preparado &&
+      preparado.siguienteUid === this.cola[0]?.uid &&
+      preparado.programa === (this.programa?.nombre ?? null) &&
+      preparado.claveHora === this.#d.programador.momento(this.#ahora()).claveHora;
+    let escrito: PlanEscrito | null;
+    if (vigente) {
+      escrito = await preparado.promesa;
+    } else {
+      // No había guion, o cambió la fila, el programa o la hora después de escribirlo:
+      // se rehace para no presentar otra canción ni olvidar la presentación.
+      const yaTocaba = preparado ? Boolean(await preparado.promesa) : false;
+      escrito = await this.#planear(anterior, { tipo, forzar: forzar || yaTocaba });
+    }
+
+    const cancion = this.cola.shift() ?? null;
+    if (cancion) cancion.sonoEn = this.#ahora().toISOString();
+    this.actual = cancion;
+    this.#rellenar();
+    const plan = cancion ? (escrito?.plan ?? null) : null;
+    if (plan && escrito) {
+      this.desdeIntervencion = 0;
+      this.#programaAnunciado = escrito.programa;
+      this.#horaAnunciada = escrito.claveHora;
+    } else if (cancion) {
+      this.desdeIntervencion++;
+    }
+    // Al salir de un programa a un hueco sin programa no hay nada que presentar.
+    if (!this.programa) this.#programaAnunciado = null;
+    this.#cambio();
+    if (cancion?.msgId) this.#d.alSonarPeticion?.(cancion);
+    return { cancion, plan };
+  }
+}
