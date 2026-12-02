@@ -4,6 +4,7 @@ import type { Dia, ProgramacionEditable, ProgramaEditable, RevisionProgramacion 
 import { api } from "./api.ts";
 import { $, h, normalizar } from "./dom.ts";
 import { estado } from "./estado.ts";
+import { iniciarRelojes, pintarRelojes, reiniciarRelojes } from "./relojes.ts";
 
 /** Días en el orden en que se muestran (la semana empieza en lunes). */
 export const SEMANA: Dia[] = ["lun", "mar", "mie", "jue", "vie", "sab", "dom"];
@@ -104,6 +105,7 @@ async function cargar(): Promise<void> {
   revision = null;
   llenarAjustes();
   pintar();
+  reiniciarRelojes();
   revisarPronto(0);
 }
 
@@ -261,6 +263,8 @@ function pintarFormulario(): void {
   pintarDias();
   pintarEtiquetas();
   pintarCanciones();
+  pintarRelojes();
+  $<HTMLSelectElement>("#pe-reloj").value = p.reloj;
 }
 
 function pintarDias(): void {
@@ -330,6 +334,8 @@ function llenarAjustes(): void {
   $<HTMLInputElement>("#prog-zona").value = borrador.zonaHoraria;
   $<HTMLInputElement>("#prog-separacion").value = String(borrador.separacionArtista);
   $<HTMLInputElement>("#prog-hora").checked = borrador.identificarCadaHora;
+  pintarRelojes();
+  $<HTMLSelectElement>("#prog-reloj-general").value = borrador.relojGeneral;
 }
 
 // ---------------------------------------------------------------- Acciones
@@ -358,7 +364,7 @@ function nuevo(): void {
   const nombres = new Set(borrador.programas.map((p) => normalizar(p.nombre)));
   let nombre = "Programa nuevo";
   for (let n = 2; nombres.has(normalizar(nombre)); n++) nombre = `Programa nuevo ${n}`;
-  borrador.programas.push({ nombre, descripcion: "", dias: [...SEMANA], inicio: "06:00", fin: "10:00", carpetas: [], artistas: [] });
+  borrador.programas.push({ nombre, descripcion: "", dias: [...SEMANA], inicio: "06:00", fin: "10:00", carpetas: [], artistas: [], reloj: "" });
   seleccionar(borrador.programas.length - 1);
   cambio();
   $<HTMLInputElement>("#pe-nombre").select();
@@ -432,6 +438,22 @@ export function iniciarProgramacion(guardo: () => void): void {
     $(`#pe-${campo}-agregar`).onclick = () => agregarEtiqueta(campo, input);
   }
   $("#pe-listo").onclick = () => seleccionar(null);
+  iniciarRelojes(() => borrador, cambio);
+  const relojPrograma = $<HTMLSelectElement>("#pe-reloj");
+  relojPrograma.onchange = () => {
+    const p = programa();
+    if (!p) return;
+    p.reloj = relojPrograma.value;
+    cambio();
+    pintarRelojes();
+  };
+  const relojGeneral = $<HTMLSelectElement>("#prog-reloj-general");
+  relojGeneral.onchange = () => {
+    if (!borrador) return;
+    borrador.relojGeneral = relojGeneral.value;
+    cambio();
+    pintarRelojes();
+  };
   $("#pe-borrar").onclick = borrar;
 
   const zona = $<HTMLInputElement>("#prog-zona");

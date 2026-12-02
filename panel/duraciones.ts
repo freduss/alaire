@@ -18,7 +18,8 @@ export function guardarDuracion(url: string, segundos: number): void {
 /** Pide la duración de lo que falte; `listo` se llama cada vez que llega una. */
 export function pedirDuraciones(urls: readonly string[], listo: () => void): void {
   for (const url of urls) {
-    if (cache.has(url) || pendientes.has(url)) continue;
+    // Sin archivo (la hora y temperatura en la fila se arma hasta que sale al aire).
+    if (!url || cache.has(url) || pendientes.has(url)) continue;
     pendientes.add(url);
     const a = new Audio();
     a.preload = "metadata";

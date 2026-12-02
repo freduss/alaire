@@ -8,7 +8,7 @@
 // Las tandas comerciales (pauta.ts) se meten al frente de la fila cuando toca; antes de un anuncio el locutor no habla.
 import type { ArchivoJson } from "./almacen.ts";
 import { normalizar, type Biblioteca } from "./biblioteca.ts";
-import type { Programador } from "./programacion.ts";
+import { enCarpeta, type Programador, type Reloj } from "./programacion.ts";
 import {
   VALORES_CADA_N,
   type CadaN,
@@ -39,10 +39,17 @@ export interface EstadoGuardado {
   uid: number;
   programaAnunciado?: string | null;
   horaAnunciada?: string | null;
+  /** Por dónde va la secuencia del reloj de formato, y de qué reloj. */
+  posReloj?: number;
+  relojId?: string | null;
+  /** Hora ("AAAA-MM-DD HH") en que ya salió la identificación del reloj. */
+  horaIdentificada?: string | null;
 }
 
 export interface DependenciasEmision {
   musica: Biblioteca;
+  /** Las cortinillas que pone el reloj de formato. */
+  cortinillas: Biblioteca;
   programador: Programador;
   /** Devuelve los mensajes actuales. */
   mensajes: () => readonly Mensaje[];
@@ -56,6 +63,8 @@ export interface DependenciasEmision {
   alSonar?: (item: ItemCola, plan: Plan | null) => void;
   /** Si toca tanda comercial, sus anuncios (sin uid); si no, []. */
   tanda?: () => Array<Omit<ItemCola, "uid">>;
+  /** Hora y temperatura al momento de salir al aire: locuciones grabadas (`partes`) y el texto por si no hay. */
+  horaYClima?: () => { partes: string[]; texto: string };
   /** Minutos antes de que una canción pueda volver a pedirse. */
   minutosRepetirCancion?: number;
   /** Reloj; se puede cambiar en pruebas. */
@@ -86,9 +95,12 @@ interface Preparado {
 }
 
 const esCadaN = (n: unknown): n is CadaN => VALORES_CADA_N.includes(n as CadaN);
-const esRotacion = (c: ItemCola) => c.fuente === "rotacion" || (!c.fuente && !c.msgId);
-/** Anuncios y eventos programados: no son música (no cuentan como lugares de la fila ni separan artistas, y antes de ellos no habla el locutor). */
-const noEsMusica = (c: ItemCola | null | undefined) => c?.fuente === "anuncio" || c?.fuente === "evento";
+/** Lo que eligió la rotación (música y cortinillas del reloj): se rehace al cambiar de programa. */
+const esRotacion = (c: ItemCola) => c.fuente === "rotacion" || c.fuente === "cortinilla" || c.fuente === "hora" || (!c.fuente && !c.msgId);
+/** Anuncios, eventos programados, cortinillas y la hora: no son música (no cuentan como lugares de la fila ni separan artistas, y antes de ellos no habla el locutor). */
+const noEsMusica = (c: ItemCola | null | undefined) => c?.fuente === "anuncio" || c?.fuente === "evento" || c?.fuente === "cortinilla" || c?.fuente === "hora";
+/** Hora y temperatura en la fila; las locuciones se eligen hasta que sale al aire, para que la hora sea la de ese momento. */
+const HORA = { id: "hora", artista: "", titulo: "Hora y temperatura", url: "", fuente: "hora" } as const;
 const al = <T>(arr: readonly T[]): T | undefined => arr[Math.floor(Math.random() * arr.length)];
 
 export class Emision {
@@ -108,6 +120,12 @@ export class Emision {
   /** Último programa y hora que el locutor presentó, para no repetirlos. */
   #programaAnunciado: string | null = null;
   #horaAnunciada: string | null = null;
+  /** Reloj de formato en uso (del programa o de la rotación general) y por dónde va su secuencia. */
+  #reloj: Reloj | null = null;
+  #posReloj = 0;
+  #relojId: string | null = null;
+  #horaIdentificada: string | null = null;
+  #ultimaCortinilla: string | null = null;
 
   #preparado: Preparado | null = null;
   #avanzando: Promise<RespuestaSiguiente> | null = null;
@@ -129,6 +147,9 @@ export class Emision {
       this.#uid = Number(d.uid) || 0;
       this.#programaAnunciado = d.programaAnunciado ?? null;
       this.#horaAnunciada = d.horaAnunciada ?? null;
+      this.#posReloj = Number(d.posReloj) || 0;
+      this.#relojId = d.relojId ?? null;
+      this.#horaIdentificada = d.horaIdentificada ?? null;
       // Lo que sonaba al apagar vuelve al frente de la fila.
       if (d.actual) this.cola.unshift(d.actual);
     }
@@ -148,6 +169,9 @@ export class Emision {
       uid: this.#uid,
       programaAnunciado: this.#programaAnunciado,
       horaAnunciada: this.#horaAnunciada,
+      posReloj: this.#posReloj,
+      relojId: this.#relojId,
+      horaIdentificada: this.#horaIdentificada,
     });
   }
 
@@ -181,6 +205,12 @@ export class Emision {
     const cambio = nombre !== (this.programa?.nombre ?? null);
     this.programa = enCurso?.info ?? null;
     this.#cancionesPrograma = enCurso?.canciones ?? [];
+    this.#reloj = enCurso ? enCurso.reloj : this.#d.programador.relojGeneral;
+    // Con otro reloj, su secuencia empieza desde el principio.
+    if ((this.#reloj?.id ?? null) !== this.#relojId) {
+      this.#relojId = this.#reloj?.id ?? null;
+      this.#posReloj = 0;
+    }
     if (!cambio && !forzar) {
       if (avisar) this.#cambio();
       return false;
@@ -193,6 +223,20 @@ export class Emision {
 
   // ---------------------------------------------------------------- Fila
 
+  /** Minutos de tanda del reloj en uso (undefined = los de la pauta). */
+  get minutosTanda(): number[] | undefined {
+    return this.#reloj?.minutosTanda ?? undefined;
+  }
+
+  /** El reloj en uso tiene pasos de locutor: entonces el locutor habla donde dice el reloj y no "cada N canciones". */
+  get #relojDirigeLocutor(): boolean {
+    return Boolean(this.#reloj?.secuencia.some((p) => p.tipo === "locutor"));
+  }
+
+  /**
+   * Llena la fila hasta TAM_COLA canciones. Sin reloj de formato: música al azar del programa.
+   * Con reloj: sigue su secuencia (canciones del programa o de una carpeta, cortinillas y entradas del locutor).
+   */
   #rellenar(): void {
     const programa = this.programa?.nombre ?? null;
     // Si el programa no tiene canciones (carpetas mal escritas), se usa toda la fonoteca.
@@ -202,54 +246,88 @@ export class Emision {
 
     // Lo que sonó y lo que ya está en fila, en orden de emisión (lo más reciente al final).
     const secuencia = [...this.historial.slice(0, 30).reverse(), ...(this.actual ? [this.actual] : []), ...this.cola].filter((c) => !noEsMusica(c));
-    const cuantasRecientes = Math.min(30, Math.floor(fuente.length / 2));
-    const separacion = this.#d.programador.separacionArtista;
-
-    // Para cada lugar se elige al azar entre las canciones que menos rompen las reglas.
-    // Con pocas canciones no siempre se pueden cumplir todas; lo más grave es duplicar en la fila,
-    // luego repetir una que sonó hace poco y al final repetir artista.
-    // Los anuncios formados no cuentan como lugares de la fila.
+    const reloj = this.#reloj;
+    // Los anuncios, eventos y cortinillas formados no cuentan como lugares de la fila.
     let canciones = this.cola.filter((c) => !noEsMusica(c)).length;
-    while (canciones < TAM_COLA) {
-      const enFila = new Set(this.cola.map((c) => c.id));
-      const recientes = new Set(secuencia.slice(-cuantasRecientes).map((c) => c.id));
-      const artistas = secuencia.slice(-separacion).map((c) => normalizar(c.artista));
-      const penalizacion = (c: Cancion) => {
-        let p = 0;
-        if (enFila.has(c.id)) p += 8;
-        if (recientes.has(c.id)) p += 4;
-        const artista = normalizar(c.artista);
-        if (separacion && artista) {
-          const distancia = artistas.length - artistas.lastIndexOf(artista);
-          if (distancia <= artistas.length) p += distancia === 1 ? 2 : 1;
-        }
-        return p;
-      };
-      let mejores: Cancion[] = [];
-      let minimo = Infinity;
-      for (const c of fuente) {
-        const p = penalizacion(c);
-        if (p < minimo) [minimo, mejores] = [p, [c]];
-        else if (p === minimo) mejores.push(c);
+    let hablar = false;
+    // Tope por si una secuencia solo tuviera cortinillas y locutor (la validación lo impide, pero no se arriesga).
+    for (let vueltas = 0; canciones < TAM_COLA && vueltas < 200; vueltas++) {
+      const paso = reloj ? reloj.secuencia[this.#posReloj++ % reloj.secuencia.length]! : { tipo: "cancion" as const, carpeta: "" };
+      if (paso.tipo === "locutor") {
+        hablar = true;
+        continue;
       }
-      // Con pocas opciones, primero el artista con más canciones disponibles: así sus repeticiones
-      // quedan espaciadas y no se acorrala al final. Con muchas opciones se elige al azar, para no
-      // favorecer a los artistas con más canciones.
-      const disponibles = fuente.filter((x) => !enFila.has(x.id) && !recientes.has(x.id));
-      if (disponibles.length <= TAM_COLA * 2) {
-        const porArtista = new Map<string, number>();
-        for (const x of disponibles) porArtista.set(normalizar(x.artista), (porArtista.get(normalizar(x.artista)) ?? 0) + 1);
-        const cuenta = (x: Cancion) => porArtista.get(normalizar(x.artista)) ?? 0;
-        const maximo = Math.max(...mejores.map(cuenta));
-        mejores = mejores.filter((x) => cuenta(x) === maximo);
+      if (paso.tipo === "hora") {
+        this.cola.push({ ...HORA, uid: ++this.#uid, programa });
+        continue;
       }
-      const c = al(mejores);
+      if (paso.tipo === "cortinilla") {
+        const j = this.#elegirCortinilla(paso.carpeta);
+        if (j) this.cola.push({ ...j, uid: ++this.#uid, fuente: "cortinilla", programa });
+        continue;
+      }
+      // Canción de una carpeta (categoría) o, si no tiene o está vacía, la música del programa.
+      const categoria = paso.carpeta ? enCarpeta(this.#d.musica.todas(), paso.carpeta) : [];
+      const c = this.#elegir(categoria.length ? categoria : fuente, secuencia);
       if (!c) return;
       const item: ItemCola = { ...c, uid: ++this.#uid, fuente: "rotacion", programa: usaPrograma ? programa : null };
+      if (hablar) item.hablar = true;
+      hablar = false;
       this.cola.push(item);
       secuencia.push(item);
       canciones++;
     }
+  }
+
+  /**
+   * Elige una canción al azar entre las que menos rompen las reglas. Con pocas canciones no siempre se pueden
+   * cumplir todas; lo más grave es duplicar en la fila, luego repetir una que sonó hace poco y al final repetir artista.
+   */
+  #elegir(fuente: readonly Cancion[], secuencia: readonly ItemCola[]): Cancion | undefined {
+    const separacion = this.#d.programador.separacionArtista;
+    const cuantasRecientes = Math.min(30, Math.floor(fuente.length / 2));
+    const enFila = new Set(this.cola.map((c) => c.id));
+    const recientes = new Set(secuencia.slice(-cuantasRecientes).map((c) => c.id));
+    const artistas = secuencia.slice(-separacion).map((c) => normalizar(c.artista));
+    const penalizacion = (c: Cancion) => {
+      let p = 0;
+      if (enFila.has(c.id)) p += 8;
+      if (recientes.has(c.id)) p += 4;
+      const artista = normalizar(c.artista);
+      if (separacion && artista) {
+        const distancia = artistas.length - artistas.lastIndexOf(artista);
+        if (distancia <= artistas.length) p += distancia === 1 ? 2 : 1;
+      }
+      return p;
+    };
+    let mejores: Cancion[] = [];
+    let minimo = Infinity;
+    for (const c of fuente) {
+      const p = penalizacion(c);
+      if (p < minimo) [minimo, mejores] = [p, [c]];
+      else if (p === minimo) mejores.push(c);
+    }
+    // Con pocas opciones, primero el artista con más canciones disponibles: así sus repeticiones
+    // quedan espaciadas y no se acorrala al final. Con muchas opciones se elige al azar, para no
+    // favorecer a los artistas con más canciones.
+    const disponibles = fuente.filter((x) => !enFila.has(x.id) && !recientes.has(x.id));
+    if (disponibles.length <= TAM_COLA * 2) {
+      const porArtista = new Map<string, number>();
+      for (const x of disponibles) porArtista.set(normalizar(x.artista), (porArtista.get(normalizar(x.artista)) ?? 0) + 1);
+      const cuenta = (x: Cancion) => porArtista.get(normalizar(x.artista)) ?? 0;
+      const maximo = Math.max(...mejores.map(cuenta));
+      mejores = mejores.filter((x) => cuenta(x) === maximo);
+    }
+    return al(mejores);
+  }
+
+  /** Una cortinilla de `carpeta` (subcarpeta o archivo de cortinillas; vacío = cualquiera), sin repetir la última. */
+  #elegirCortinilla(carpeta: string): Cancion | undefined {
+    const opciones = enCarpeta(this.#d.cortinillas.todas(), carpeta);
+    const sinRepetir = opciones.length > 1 ? opciones.filter((c) => c.id !== this.#ultimaCortinilla) : opciones;
+    const c = al(sinRepetir);
+    if (c) this.#ultimaCortinilla = c.id;
+    return c;
   }
 
   /** Pone un evento programado al frente de la fila (sale en la siguiente transición, o ya si el panel interrumpe). */
@@ -409,7 +487,8 @@ export class Emision {
       identificarHora ||
       leer.length > 0 ||
       Boolean(siguiente?.pedidaPor) ||
-      this.desdeIntervencion + 1 >= this.cadaN;
+      Boolean(siguiente?.hablar) ||
+      (!this.#relojDirigeLocutor && this.desdeIntervencion + 1 >= this.cadaN);
     if (!toca) return null;
 
     const notas = leer.flatMap((m) => {
@@ -478,6 +557,18 @@ export class Emision {
       const pos = this.cola.findIndex((c) => c.fuente !== "evento");
       this.cola.splice(pos === -1 ? this.cola.length : pos, 0, ...tanda.map((a) => ({ ...a, uid: ++this.#uid })));
     }
+    // Identificación del reloj al empezar cada hora: después de un evento que espere, antes de la tanda.
+    const { claveHora } = this.#d.programador.momento(this.#ahora());
+    if (tipo === "apertura") {
+      this.#horaIdentificada = claveHora;
+    } else if (this.#reloj?.identificacion && claveHora !== this.#horaIdentificada) {
+      this.#horaIdentificada = claveHora;
+      const id = this.#elegirCortinilla(this.#reloj.identificacion);
+      if (id) {
+        const pos = this.cola.findIndex((c) => c.fuente !== "evento");
+        this.cola.splice(pos === -1 ? this.cola.length : pos, 0, { ...id, uid: ++this.#uid, fuente: "cortinilla", programa: this.programa?.nombre ?? null });
+      }
+    }
 
     const preparado = tipo === "apertura" ? null : this.#preparado;
     this.#preparado = null;
@@ -498,6 +589,10 @@ export class Emision {
 
     const cancion = this.cola.shift() ?? null;
     if (cancion) cancion.sonoEn = this.#ahora().toISOString();
+    if (cancion?.fuente === "hora") {
+      const { partes, texto } = this.#d.horaYClima?.() ?? { partes: [], texto: "" };
+      Object.assign(cancion, { partes, texto, url: partes[0] ?? "" });
+    }
     this.actual = cancion;
     this.#rellenar();
     const plan = cancion ? (escrito?.plan ?? null) : null;

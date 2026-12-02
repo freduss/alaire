@@ -59,6 +59,9 @@ export const api = {
   guardarProgramacion: (datos: ProgramacionEditable) => pedir<RevisionProgramacion>("/api/programacion/guardar", datos),
 
   clima: () => pedir<ClimaActual | null>("/api/clima"),
+  hora: () => pedir<{ partes: string[]; texto: string }>("/api/hora"),
+  niveles: () => pedir<Record<string, number>>("/api/niveles"),
+  guardarNivel: (url: string, db: number) => pedir<void>("/api/niveles", { url, db }),
   configuracion: () => pedir<VistaConfiguracion>("/api/configuracion"),
   guardarConfiguracion: (seccion: SeccionConfig, valores: Record<string, unknown>) =>
     pedir<RespuestaConfiguracion>("/api/configuracion", { seccion, valores }),

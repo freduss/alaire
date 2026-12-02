@@ -37,6 +37,7 @@ Edita `.env`:
 - `CARPETA_MUSICA`: carpeta con las canciones. Nombra los archivos `Artista - Título.mp3`.
 - `CARPETA_JINGLES` (opcional): cortinillas de la estación.
 - `CARPETA_ANUNCIOS` (opcional): los spots de la pauta comercial (ver sección 5).
+- `CARPETA_LOCUCIONES` (opcional): la hora y temperatura grabadas por tu locutor (ver sección 10).
 
 Casi todo esto también se configura desde el panel, sin editar el `.env` ni reiniciar: el botón **⚙** de la barra
 abre la ventana de **Configuración**, con la estación (nombre, lema, locutor), la IA (Claude o Gemini, con un botón para probar la
@@ -146,6 +147,20 @@ el archivo tiene un error, el panel lo muestra en **Programación de hoy** y se 
 guardar desde el apartado **Programación**, el archivo se reescribe con formato (se pierde el orden o espaciado que
 le hayas dado a mano).
 
+### Relojes de formato
+
+Un **reloj** es la plantilla de cada hora (en **Programación → Relojes de formato**):
+
+- Una **secuencia que se repite**: canciones del programa o de una carpeta (tus "categorías", por ejemplo
+  `Éxitos` o `Novedades`), cortinillas, entradas del locutor y la **hora y temperatura** (sección 10). Por ejemplo: canción, canción, cortinilla,
+  canción, locutor.
+- Una **identificación** al empezar cada hora (una cortinilla, o una al azar de una carpeta de cortinillas).
+- Si quieres, **minutos de tanda propios** (si no, los de la pauta comercial).
+
+Cada programa elige su reloj en su ficha, y hay uno para la rotación general. Sin reloj, todo sigue como antes:
+música al azar del programa y el locutor cada N canciones. Si un reloj tiene pasos de "Locutor", el locutor habla
+ahí y no "cada N canciones" (los mensajes, peticiones y la hora siguen igual).
+
 Cómo se comporta al aire:
 
 - La fila se llena con música del programa en curso. Al cambiar de programa, la música del anterior que seguía
@@ -207,6 +222,61 @@ Todo lo que sale al aire queda anotado con su hora: canciones (y si fueron rotac
 cabina), anuncios y lo que dijo el locutor. En el apartado **Bitácora** eliges el día, filtras y descargas el CSV
 (se abre en Excel). Sirve para comprobar la pauta y para los reportes de derechos de autor. Se guarda un archivo
 por día en `data/bitacora/`.
+
+## 9. Audio
+
+En la pestaña **Ajustes** de la cabina:
+
+- **Transición entre canciones:** sin mezcla, o mezcla de 3, 5 u 8 segundos (crossfade): unos segundos antes de que
+  termine una canción, la siguiente entra mientras la anterior baja. Los anuncios, eventos y cortinillas no se
+  mezclan: la canción anterior termina entera y luego entran completos.
+- **Volumen parejo:** el panel mide en segundo plano qué tan fuerte está cada archivo (y lo guarda en
+  `data/niveles.json` para no repetir) y baja los más fuertes al nivel de referencia. Solo puede **bajar**: los
+  archivos suaves se quedan como están, así que el nivel general puede quedar algo más bajo; compénsalo con el
+  volumen del equipo o del codificador.
+
+## 10. Hora y temperatura
+
+Como en los programas de cabina: tu locutor graba la hora, los minutos y los grados una sola vez, y AlAire los arma
+al momento ("Son las siete" + "con quince minutos" + "veinticinco grados"). Pon los archivos en una carpeta y elígela
+en **⚙ Configuración → Carpetas → Hora y temperatura** (o `CARPETA_LOCUCIONES` en `.env`). Se reconocen por su nombre
+(sin importar mayúsculas ni el formato de audio):
+
+| Archivos | Qué dicen |
+| --- | --- |
+| `HRS00` … `HRS23` (o `HORA07`) | La hora: "son las siete". Si solo grabas 12 (`HRS01` … `HRS12`), se usan para las dos mitades del día. |
+| `MIN00` … `MIN59` | Los minutos: "con quince minutos". `MIN00` ("en punto") es opcional. |
+| `TMP-5` … `TMP45` (o `TEMP25`; bajo cero también `TMPM3`) | La temperatura: "veinticinco grados". |
+| `HUM00` … `HUM100` (opcional) | La humedad: "sesenta por ciento de humedad". |
+
+La temperatura y la humedad salen del clima de la ciudad de la estación (sección de Configuración). Si un grado o una
+humedad no están grabados, se omiten; si falta la hora o el minuto, la hora completa la dice la voz del locutor (nunca
+se dice una hora a medias). Sin carpeta, siempre la dice la voz del locutor. Si grabas dos versiones de un mismo
+archivo (en dos subcarpetas, por ejemplo con dos voces), se turnan al azar.
+
+Para ponerla al aire:
+
+- **En el reloj de formato:** agrega el paso **🕐 Hora y temperatura** a la secuencia (por ejemplo, después de cada
+  segunda canción). Se arma justo cuando sale al aire, así que siempre dice la hora real.
+- **A un clic:** el botón **🕐 Hora y temperatura** de los cartuchos la dice encima de la música (la baja mientras
+  suena); otro clic la corta.
+
+Lo que sale por el reloj queda en la bitácora como "Hora y temperatura".
+
+## 11. Atajos de teclado
+
+En la vista **Cabina** (cuando no estás escribiendo en un campo). El botón **⌨** de la barra, o la tecla **?**, los muestra.
+
+| Tecla | Qué hace |
+| --- | --- |
+| **1** … **9**, **0** | Toca los cartuchos 1 al 10 encima de la música; otra vez, lo corta. También con el teclado numérico. Cada cartucho muestra su tecla. |
+| **H** | Hora y temperatura encima de la música |
+| **Esc** | Corta el cartucho o la hora que suenan |
+| **Ctrl + →** | Pasa a lo siguiente de la lista (con locutor) |
+| **Ctrl + Espacio** | Pausa o reanuda |
+| **/** | Buscar en la fonoteca |
+
+Lo que puede cortar la música al aire (siguiente, pausa) lleva **Ctrl** para que no pase por accidente.
 
 ## Cómo trabaja
 
@@ -281,6 +351,7 @@ src/                    Servidor
   pauta.ts              Pauta comercial: campañas, tandas y reparto de impactos
   agenda.ts             Eventos programados (Himno, enlaces, cortinas y avisos a hora fija)
   clima.ts              Clima de la ciudad (Open-Meteo) para el panel y el locutor
+  hora.ts               Hora y temperatura con locuciones grabadas (HRS07, MIN15, TMP25…)
   configuracion.ts      Lo que se cambia en el apartado Configuración (manda sobre el .env)
   carpetas.ts           Explorador de carpetas para elegir música, cortinillas y anuncios
   bitacora.ts           Bitácora de emisión (un archivo por día) y CSV
@@ -301,9 +372,12 @@ panel/                  Panel de cabina (navegador)
   main.ts               Arranque, controles y eventos en vivo
   reproductor.ts        Música, jingles y voz al aire
   vista.ts              Pintado de la cabina (franja, lista de emisión, cartuchos)
+  atajos.ts             Atajos de teclado de la cabina (cartuchos 1…0, H, Esc, Ctrl+→…)
   tema.ts               Tema claro u oscuro (sigue al sistema o se fija en Ajustes)
   configuracion.ts      Ventana de Configuración (estación, IA, voz, WhatsApp, límites)
   medidor.ts            Medidor de nivel (escucha una copia del audio)
+  niveles.ts            Volumen parejo: mide cada archivo y calcula cuánto bajarlo
+  relojes.ts            Editor de relojes de formato (en Programación)
   duraciones.ts         Duración de cada archivo, para la hora estimada
   programacion.ts       Apartado Programación (editor de programacion.json)
   pauta.ts              Apartado Pauta (campañas, tandas y reporte para el cliente)

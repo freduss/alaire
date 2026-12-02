@@ -7,9 +7,9 @@ let dia: DiaBitacora | null = null;
 /** Fecha de hoy según el servidor (zona de la estación). */
 let hoy = "";
 
-const ICONO: Record<TipoBitacora, string> = { cancion: "🎵", anuncio: "📢", locutor: "🎙️", evento: "⏰" };
-const NOMBRE: Record<TipoBitacora, string> = { cancion: "Canción", anuncio: "Anuncio", locutor: "Locutor", evento: "Evento" };
-const FUENTE: Record<FuenteItem, string> = { rotacion: "Rotación", operador: "Puesta en cabina", peticion: "Petición", anuncio: "Pauta", evento: "Evento programado" };
+const ICONO: Record<TipoBitacora, string> = { cancion: "🎵", anuncio: "📢", locutor: "🎙️", evento: "⏰", cortinilla: "🔔", hora: "🕐" };
+const NOMBRE: Record<TipoBitacora, string> = { cancion: "Canción", anuncio: "Anuncio", locutor: "Locutor", evento: "Evento", cortinilla: "Cortinilla", hora: "Hora y temperatura" };
+const FUENTE: Record<FuenteItem, string> = { rotacion: "Rotación", operador: "Puesta en cabina", peticion: "Petición", anuncio: "Pauta", evento: "Evento programado", cortinilla: "Reloj de formato", hora: "Hora y temperatura" };
 
 function detalle(e: EntradaBitacora): string {
   if (e.tipo === "locutor") return e.programa ?? "";

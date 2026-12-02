@@ -101,4 +101,4 @@ export function aCsv(encabezados: string[], filas: unknown[][]): string {
   return "﻿" + [encabezados, ...filas].map((f) => f.map(celda).join(",")).join("\r\n") + "\r\n";
 }
 
-export const NOMBRE_TIPO: Record<EntradaBitacora["tipo"], string> = { cancion: "Canción", anuncio: "Anuncio", locutor: "Locutor", evento: "Evento" };
+export const NOMBRE_TIPO: Record<EntradaBitacora["tipo"], string> = { cancion: "Canción", anuncio: "Anuncio", locutor: "Locutor", evento: "Evento", cortinilla: "Cortinilla", hora: "Hora y temperatura" };

@@ -496,6 +496,18 @@ button.enlace { background: none; color: inherit; font-weight: inherit; padding:
   color: var(--texto);
 }
 .dlg-carpeta[open] { display: flex; flex-direction: column; gap: 8px; }
+/* Atajos de teclado */
+kbd { display: inline-block; min-inline-size: 1.6em; padding: 1px 5px; border: 1px solid var(--borde); border-block-end-width: 2px; border-radius: 4px; background: var(--fondo); color: var(--texto); font: 600 11px/1.4 ui-monospace, monospace; text-align: center; }
+.cartucho kbd.tecla { position: absolute; inset-block-start: 3px; inset-inline-start: 4px; min-inline-size: 0; padding: 0 4px; font-size: 10px; opacity: .75; background: rgb(255 255 255 / .55); color: #222; border-color: rgb(0 0 0 / .25); }
+.cartucho-hora kbd.tecla { position: static; margin-inline-end: 6px; background: var(--fondo); color: var(--texto); border-color: var(--borde); }
+.cartucho:has(kbd.tecla) .nombre { padding-inline-start: 14px; }
+.cartucho-hora .nombre { padding-inline-start: 0 !important; }
+.cartucho-hora .dur { display: none; }
+.dlg-atajos { inline-size: min(520px, calc(100vw - 32px)); }
+.tabla-atajos { border-collapse: collapse; font-size: 13px; }
+.tabla-atajos td { padding: 6px 8px; border-block-end: 1px solid var(--borde); vertical-align: top; }
+.tabla-atajos td:first-child { white-space: nowrap; }
+
 /* Sin esto, desplazarse dentro del diálogo o sobre el fondo movería la página de atrás. */
 dialog:modal { overscroll-behavior: contain; }
 dialog::backdrop { background: rgb(0 0 0 / .55); overflow: hidden; overscroll-behavior: contain; }
@@ -561,3 +573,22 @@ select.ev-archivo { block-size: auto; font-size: 13px; font-family: ui-monospace
 .proximo-evento { font-weight: 600; }
 .proximo-evento.pronto { color: var(--acento); }
 .tabla-emision .etiqueta-origen.evento, .tabla-emision tr.fuente-evento:not(.al-aire) td.t { color: var(--info-texto); }
+
+/* ================================================================ Relojes de formato */
+.relojes-tarjeta { margin-top: 16px; }
+.relojes-tarjeta > p { margin: -4px 0 12px; font-size: 13px; }
+.relojes { display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 900px) { .relojes { grid-template-columns: 1fr; } }
+#relojes-lista li.elegido .t { color: var(--acento); font-weight: 600; }
+#reloj-nuevo { margin-top: 8px; }
+.rl-secuencia { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.rl-secuencia .paso { display: grid; grid-template-columns: 2em 150px minmax(0, 1fr) auto auto auto; gap: 6px; align-items: center; padding: 4px 6px; border: 1px solid var(--borde); border-radius: 8px; background: var(--campo); }
+.rl-secuencia .paso select, .rl-secuencia .paso input { margin-top: 0; padding: 4px 8px; }
+.rl-secuencia .paso-n { color: var(--tenue); text-align: right; }
+.rl-secuencia .paso-cortinilla { border-color: var(--aviso-borde); }
+.rl-secuencia .paso-locutor { border-color: var(--info-borde); }
+.rl-secuencia .paso-hora { border-color: var(--ok-borde); }
+.cartucho.cartucho-hora { flex-direction: row; align-items: center; justify-content: flex-start; margin: 6px 6px 0; min-block-size: 0; background: var(--ok-fondo); color: var(--ok-texto); border: 1px solid var(--ok-borde); }
+.rl-secuencia .paso-nota { font-size: 12px; }
+.rl-resumen { font-size: 13px; margin: 8px 0 4px; }
+.tabla-emision tr.fuente-cortinilla:not(.al-aire) td.t, .tabla-emision .etiqueta-origen.cortinilla { color: var(--aviso-texto); }

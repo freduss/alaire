@@ -33,6 +33,8 @@ export const config = {
   carpetaJingles: env.CARPETA_JINGLES || null,
   /** Spots de la pauta comercial (los anuncios de las campañas salen de aquí). */
   carpetaAnuncios: env.CARPETA_ANUNCIOS || null,
+  /** Locuciones pregrabadas de hora y temperatura (HRS07, MIN15, TMP25, HUM60…). */
+  carpetaLocuciones: env.CARPETA_LOCUCIONES || null,
 
   puertoPanel: Number(env.PUERTO_PANEL || 3000),
   puertoWebhook: Number(env.PUERTO_WEBHOOK || 3001),
@@ -113,6 +115,8 @@ export const config = {
     emision: path.join(raiz, "data", "emision.json"),
     /** Campañas y tandas de la pauta comercial (tienen datos de clientes: no se suben al repositorio). */
     pauta: path.join(raiz, "data", "pauta.json"),
+    /** Volumen parejo: cuánto bajar cada archivo (lo mide el panel). */
+    niveles: path.join(raiz, "data", "niveles.json"),
     /** Eventos programados (Himno Nacional, enlaces, cortinas a hora fija). */
     agenda: path.join(raiz, "data", "agenda.json"),
     /** Carpetas elegidas desde el panel (mandan sobre las del .env). */

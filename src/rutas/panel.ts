@@ -20,7 +20,7 @@ type Cuerpo = Record<string, unknown>;
 
 const texto = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
 const esTipo = (v: unknown): v is TipoIntervencion => v === "apertura" || v === "transicion" || v === "mensaje";
-const NOMBRE_FUENTE: Record<FuenteItem, string> = { rotacion: "Rotación", operador: "Cabina", peticion: "Petición", anuncio: "Pauta", evento: "Evento programado" };
+const NOMBRE_FUENTE: Record<FuenteItem, string> = { rotacion: "Rotación", operador: "Cabina", peticion: "Petición", anuncio: "Pauta", evento: "Evento programado", cortinilla: "Reloj de formato", hora: "Hora y temperatura" };
 
 /** Sirve los archivos de una fonoteca; si se cambia su carpeta desde el panel, sirve la nueva. */
 function servirCarpeta(biblioteca: Biblioteca): express.RequestHandler {
@@ -73,6 +73,7 @@ export function crearPanel(cabina: Cabina): Express {
   app.use("/musica", servirCarpeta(musica));
   app.use("/jingles", servirCarpeta(jingles));
   app.use("/anuncios", servirCarpeta(cabina.anuncios));
+  app.use("/locuciones", servirCarpeta(cabina.carpetaLocuciones));
 
   const cuerpo = (req: express.Request): Cuerpo => (req.body && typeof req.body === "object" ? req.body : {});
 
@@ -107,6 +108,14 @@ export function crearPanel(cabina: Cabina): Express {
     // Si cambió la ciudad, el clima se vuelve a consultar (llega al panel por SSE).
     if (r.ok && seccion === "estacion") void cabina.clima.actualizar();
     res.json(r);
+  });
+  // Volumen parejo: el panel mide cada archivo y aquí se guarda cuánto bajarlo.
+  app.get("/api/niveles", (_req, res) => {
+    res.json(cabina.niveles());
+  });
+  app.post("/api/niveles", (req, res) => {
+    const { url, db } = cuerpo(req);
+    res.sendStatus(cabina.guardarNivel(url, db) ? 204 : 400);
   });
   app.get("/api/clima", (_req, res) => {
     res.json(cabina.clima.actual);
@@ -304,6 +313,11 @@ export function crearPanel(cabina: Cabina): Express {
   });
 
   // Al reproductor le quedan pocos segundos de la canción `uid`: se escribe el guion por adelantado.
+  // Hora y temperatura de este momento (el botón 🕐 de la cabina la pone al aire encima de la música).
+  app.get("/api/hora", (_req, res) => {
+    res.json(cabina.horaYClima());
+  });
+
   app.post("/api/emision/preparar", (req, res) => {
     emision.preparar(Number(cuerpo(req).uid));
     res.sendStatus(204);

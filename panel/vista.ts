@@ -16,7 +16,8 @@ import type {
 import { api } from "./api.ts";
 import { $, h, mmss, nombreCancion, normalizar } from "./dom.ts";
 import { duracion, pedirDuraciones } from "./duraciones.ts";
-import { estado } from "./estado.ts";
+import { medirNiveles } from "./niveles.ts";
+import { ajustes, estado } from "./estado.ts";
 
 /** Acciones que la vista dispara pero que viven en otros módulos (las conecta main.ts). */
 export const acciones = {
@@ -51,7 +52,7 @@ export function pintarAire(): void {
   for (const id of ["#btn-pausa", "#btn-saltar", "#btn-stop"]) $<HTMLButtonElement>(id).disabled = !estado.alAire;
 }
 
-const ORIGEN: Record<FuenteItem, string> = { rotacion: "Rotación", operador: "Cabina", peticion: "Petición", anuncio: "Pauta", evento: "Evento" };
+const ORIGEN: Record<FuenteItem, string> = { rotacion: "Rotación", operador: "Cabina", peticion: "Petición", anuncio: "Pauta", evento: "Evento", cortinilla: "Cortinilla", hora: "Hora" };
 const origenDe = (c: ItemCola) => (c.fuente === "peticion" && c.pedidaPor ? `Petición de ${c.pedidaPor}` : ORIGEN[c.fuente ?? "rotacion"]);
 const nombreCorto = (c: ItemCola | null | undefined) => (c ? `${c.titulo}${c.artista ? ` — ${c.artista}` : ""}` : "—");
 
@@ -59,7 +60,8 @@ const nombreCorto = (c: ItemCola | null | undefined) => (c ? `${c.titulo}${c.art
 const horaDe = (fecha: Date) =>
   fecha.toLocaleTimeString("es-MX", { timeZone: estado.zona, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 
-const reproductor = () => $<HTMLAudioElement>("#reproductor");
+/** El reproductor de música que está al aire (hay dos que se turnan para mezclar). */
+const reproductor = () => document.querySelector<HTMLAudioElement>("audio.deck.activo") ?? $<HTMLAudioElement>("#reproductor");
 
 /** Segundos que le faltan a lo que suena (0 si no se sabe). */
 function restanteActual(): number {
@@ -140,11 +142,13 @@ export function pintarLista(): void {
     clearTimeout(repintarPronto);
     repintarPronto = setTimeout(pintarLista, 200);
   });
+  // El volumen parejo mide en segundo plano lo que viene.
+  if (ajustes.volumenParejo) medirNiveles([...(actual ? [actual.url] : []), ...cola.map((c) => c.url)]);
   const sonaron = historial.slice(0, 5).reverse();
   horasEstimadas = [];
   let n = 0;
   const fila = (c: ItemCola, clase: string, hora: HTMLTableCellElement, acciones: HTMLElement[] = []) => {
-    const d = c.duracion ?? duracion(c.url);
+    const d = c.fuente === "hora" ? undefined : (c.duracion ?? duracion(c.url));
     // Solo se marca el origen cuando no es rotación normal (petición, puesta en cabina o anuncio).
     const origen = c.fuente && c.fuente !== "rotacion" ? h("span", { class: `etiqueta-origen ${c.fuente}`, title: origenDe(c) }, ORIGEN[c.fuente]) : null;
     return h("tr", { class: `${clase} fuente-${c.fuente ?? "rotacion"}`, title: origenDe(c) },
@@ -191,13 +195,17 @@ function filaVacia(): Array<Node | string> {
 }
 
 /** Recalcula a qué hora sale cada cosa de la fila: ahora + lo que le falta a la actual + lo de antes. */
+/** Lo que suele durar la hora y temperatura (hora, minutos, grados y humedad), para las horas estimadas de la fila. */
+const SEGUNDOS_HORA = 6;
+
 export function actualizarHoras(): void {
   let t = Date.now() + restanteActual() * 1000;
   let conocida = true;
   for (const { celda, uid } of horasEstimadas) {
     const c = estado.emision.cola.find((x) => x.uid === uid);
     celda.textContent = conocida ? horaDe(new Date(t)) : "—";
-    const d = c ? (c.duracion ?? duracion(c.url)) : undefined;
+    // La hora y temperatura se arma al salir al aire: se calcula con lo que suele durar.
+    const d = c ? (c.fuente === "hora" ? SEGUNDOS_HORA : (c.duracion ?? duracion(c.url))) : undefined;
     if (d === undefined) conocida = false;
     else t += d * 1000;
   }
@@ -282,6 +290,9 @@ export function pintarResultados(): void {
 
 // ---------------------------------------------------------------- Cartuchos (cortinillas a un clic)
 
+/** Tecla de cada cartucho, en orden (los atajos están en atajos.ts): 1…9 y 0. */
+const TECLAS_CARTUCHO = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
+
 const COLORES_CARTUCHO = ["#9fd6a0", "#f5a3a3", "#f7e08a", "#8fd0e8", "#c9aeea", "#f5b77a", "#9fe0c9", "#eaa6cb", "#b8c6f0", "#d6e68a"];
 
 /** Una botonera con las cortinillas: un clic la pone al aire encima de la música. */
@@ -308,9 +319,10 @@ export function pintarCartuchos(): void {
         class: "cartucho",
         style: `background:${COLORES_CARTUCHO[i % COLORES_CARTUCHO.length]}`,
         "data-url": j.url,
-        title: `${j.artista ? `${j.artista} - ` : ""}${j.titulo} (clic para tocar; otro clic para cortar)`,
+        title: `${j.artista ? `${j.artista} - ` : ""}${j.titulo} (clic${TECLAS_CARTUCHO[i] ? ` o tecla ${TECLAS_CARTUCHO[i]}` : ""} para tocar; otra vez para cortar)`,
         onclick: () => acciones.tocarCartucho(j),
       },
+        TECLAS_CARTUCHO[i] ? h("kbd", { class: "tecla" }, TECLAS_CARTUCHO[i]) : null,
         h("span", { class: "nombre" }, j.titulo),
         h("span", { class: "dur" }, d ? mmss(d) : ""),
       );

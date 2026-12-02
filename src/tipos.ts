@@ -10,9 +10,10 @@ export interface Cancion {
 
 /**
  * Quién metió la canción a la fila. "anuncio": spot de una campaña de la pauta comercial;
- * "evento": un evento programado (archivo o enlace a una señal de internet).
+ * "evento": un evento programado (archivo o enlace a una señal de internet); "cortinilla": la pone el reloj de formato;
+ * "hora": hora y temperatura con locuciones pregrabadas (o con la voz del locutor si no hay).
  */
-export type FuenteItem = "rotacion" | "operador" | "peticion" | "anuncio" | "evento";
+export type FuenteItem = "rotacion" | "operador" | "peticion" | "anuncio" | "evento" | "cortinilla" | "hora";
 
 /** Una canción formada en la fila. `uid` distingue dos veces la misma canción. */
 export interface ItemCola extends Cancion {
@@ -33,6 +34,12 @@ export interface ItemCola extends Cancion {
   eventoId?: string;
   /** Segundos que dura, para los enlaces a una señal de internet (que no terminan solos). */
   duracion?: number;
+  /** El reloj de formato pide que el locutor entre antes de esta canción. */
+  hablar?: boolean;
+  /** Hora y temperatura: las locuciones que se tocan una tras otra (se arman justo al salir al aire). */
+  partes?: string[];
+  /** Hora y temperatura sin locuciones grabadas: lo que dice la voz del locutor. */
+  texto?: string;
 }
 
 // ---------------------------------------------------------------- Clima (Open-Meteo)
@@ -114,7 +121,7 @@ export interface ResultadoPrueba {
 
 // ---------------------------------------------------------------- Carpetas (se eligen desde el panel)
 
-export const TIPOS_CARPETA = ["musica", "jingles", "anuncios"] as const;
+export const TIPOS_CARPETA = ["musica", "jingles", "anuncios", "locuciones"] as const;
 export type TipoCarpeta = (typeof TIPOS_CARPETA)[number];
 
 export interface InfoCarpeta {
@@ -143,7 +150,7 @@ export type RespuestaCarpeta = { ok: true; carpetas: InfoCarpeta[] } | { ok: fal
 
 // ---------------------------------------------------------------- Bitácora de emisión
 
-export type TipoBitacora = "cancion" | "anuncio" | "locutor" | "evento";
+export type TipoBitacora = "cancion" | "anuncio" | "locutor" | "evento" | "cortinilla" | "hora";
 
 /** Lo que salió al aire, en el orden en que salió. Se guarda un archivo por día (data/bitacora/AAAA-MM-DD.jsonl). */
 export interface EntradaBitacora {
@@ -308,6 +315,26 @@ export interface ProgramaEditable {
   carpetas: string[];
   /** Artistas, tal como aparecen en "Artista - Título.mp3". */
   artistas: string[];
+  /** Id del reloj de formato del programa; vacío: sin reloj (música al azar y el locutor cada N canciones). */
+  reloj: string;
+}
+
+/** Un paso del reloj: una canción (del programa o de una carpeta), una cortinilla, una entrada del locutor o la hora y temperatura. */
+export interface PasoReloj {
+  tipo: "cancion" | "cortinilla" | "locutor" | "hora";
+  /** Canción: subcarpeta de la música (vacío = la música del programa). Cortinilla: subcarpeta o archivo de cortinillas (vacío = cualquiera). */
+  carpeta: string;
+}
+
+/** Reloj de formato: la plantilla de cada hora. La secuencia se repite; al empezar cada hora puede ir una identificación. */
+export interface RelojEditable {
+  id: string;
+  nombre: string;
+  secuencia: PasoReloj[];
+  /** Cortinilla (archivo o subcarpeta de cortinillas) al empezar cada hora; vacío = sin identificación. */
+  identificacion: string;
+  /** Minutos de tanda propios; null = los de la pauta comercial. */
+  minutosTanda: number[] | null;
 }
 
 /** Todo programacion.json. Si dos programas se enciman, gana el que está primero en `programas`. */
@@ -316,6 +343,9 @@ export interface ProgramacionEditable {
   separacionArtista: number;
   identificarCadaHora: boolean;
   programas: ProgramaEditable[];
+  relojes: RelojEditable[];
+  /** Reloj para las horas sin programa (rotación general); vacío = sin reloj. */
+  relojGeneral: string;
 }
 
 /** Lo que el panel necesita para abrir el editor. */
@@ -483,6 +513,8 @@ export interface EstadoServidor {
   totalCanciones: number;
   totalJingles: number;
   totalAnuncios: number;
+  /** Locuciones de hora y temperatura reconocidas en su carpeta. */
+  locuciones: { hora: number; minuto: number; temperatura: number; humedad: number };
   moderacion: Moderacion;
 }
 

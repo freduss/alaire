@@ -25,6 +25,8 @@ crearPanel(cabina).listen(config.puertoPanel, "127.0.0.1", (err?: Error) => {
   console.log(`\n🎙️  Panel de cabina:  http://localhost:${config.puertoPanel}`);
   console.log(`   Canciones: ${musica.total}${musica.carpeta ? ` (${musica.carpeta})` : " — elige la carpeta en Configuración del panel"}`);
   console.log(`   Jingles:   ${jingles.total}`);
+  const loc = cabina.locuciones.resumen();
+  console.log(`   Hora:      ${loc.hora ? `${loc.hora} horas, ${loc.minuto} minutos, ${loc.temperatura} temperaturas grabadas` : "sin locuciones grabadas (la dice la voz del locutor)"}`);
   console.log(`   Anuncios:  ${cabina.anuncios.total}${cabina.anuncios.carpeta ? "" : " — elige la carpeta en Configuración del panel para la pauta comercial"}`);
   console.log(`   IA:        ${nombreIa()} ${iaDisponible() ? "activo" : "sin clave (se usan plantillas)"}`);
   const { voz } = config.gemini;

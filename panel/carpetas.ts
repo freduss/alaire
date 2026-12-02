@@ -4,11 +4,12 @@ import type { ContenidoCarpeta, InfoCarpeta, TipoCarpeta } from "../src/tipos.ts
 import { api } from "./api.ts";
 import { $, h } from "./dom.ts";
 
-const NOMBRE: Record<TipoCarpeta, string> = { musica: "Música", jingles: "Cortinillas", anuncios: "Anuncios" };
+const NOMBRE: Record<TipoCarpeta, string> = { musica: "Música", jingles: "Cortinillas", anuncios: "Anuncios", locuciones: "Hora y temperatura" };
 const AYUDA: Record<TipoCarpeta, string> = {
   musica: "La carpeta con tus canciones. Se leen también sus subcarpetas (sirven para armar los programas).",
   jingles: "La carpeta con las cortinillas e identificaciones de la estación.",
   anuncios: "La carpeta con los spots de la pauta comercial. Puedes tener una subcarpeta por cliente.",
+  locuciones: "Las locuciones grabadas de hora y temperatura: HRS00…HRS23 (\"son las…\"), MIN00…MIN59, TMP-5…TMP45 y, si quieres, HUM00…HUM100.",
 };
 
 let carpetas: InfoCarpeta[] = [];

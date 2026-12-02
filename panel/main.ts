@@ -14,6 +14,7 @@ import {
   reproducirOReanudar,
   saltar,
   tocarCartucho,
+  darHora,
   salirAlAire,
   salirDelAire,
 } from "./reproductor.ts";
@@ -34,6 +35,8 @@ import {
 import { abrirAgenda, iniciarAgenda, recibir as recibirAgenda } from "./agenda.ts";
 import { abrirBitacora, iniciarBitacora, refrescarBitacora } from "./bitacora.ts";
 import { cargarCarpetas, elegirCarpeta, iniciarCarpetas } from "./carpetas.ts";
+import { cargarNiveles } from "./niveles.ts";
+import { iniciarAtajos } from "./atajos.ts";
 import { abrirConfiguracion, iniciarConfiguracion } from "./configuracion.ts";
 import { abrirPauta, iniciarPauta, refrescarPauta } from "./pauta.ts";
 import { abrirProgramacion, iniciarProgramacion } from "./programacion.ts";
@@ -213,7 +216,9 @@ function enlazarControles(): void {
     if (estado.alAire && confirm("¿Sacar la estación del aire?")) salirDelAire();
   };
   acciones.tocarCartucho = (c) => void tocarCartucho(c);
+  $("#btn-hora").onclick = () => void darHora().catch((err) => console.warn(err));
   iniciarTema();
+  iniciarAtajos(() => vista === "cabina");
   $("#btn-saltar").onclick = saltar;
 
   enlazarRango("#volumen", ajustes.volumen, (v) => {
@@ -224,6 +229,13 @@ function enlazarControles(): void {
   enlazarRango("#tono", ajustes.tono, (v) => (ajustes.tono = v));
   enlazarCasilla("#voz-sobre-intro", ajustes.vozSobreIntro, (v) => (ajustes.vozSobreIntro = v));
   enlazarCasilla("#usar-jingle", ajustes.usarJingle, (v) => (ajustes.usarJingle = v));
+  enlazarCasilla("#volumen-parejo", ajustes.volumenParejo, (v) => (ajustes.volumenParejo = v));
+  const cruce = $<HTMLSelectElement>("#cruce");
+  cruce.value = String(ajustes.cruce);
+  cruce.onchange = () => {
+    ajustes.cruce = Number(cruce.value);
+    guardarAjustes();
+  };
 
   const voz = $<HTMLSelectElement>("#voz");
   voz.onchange = () => {
@@ -338,6 +350,7 @@ pintarLista();
 iniciarReloj();
 await Promise.all([cargarEstado(), cargarFonoteca(), cargarEmision(), cargarProgramacion(), cargarCarpetas()]);
 api.clima().then(pintarClima).catch((err) => console.warn(err));
+cargarNiveles().catch((err) => console.warn(err));
 api.agenda().then(recibirAgenda).catch((err) => console.warn(err));
 await cargarMensajes();
 pintarMensajes();

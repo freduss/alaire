@@ -32,8 +32,30 @@ const EsquemaPrograma = z
     carpetas: z.array(z.string()).default([]),
     /** Artistas, tal como aparecen en "Artista - Título.mp3". */
     artistas: z.array(z.string()).default([]),
+    /** Id del reloj de formato; vacío = sin reloj. */
+    reloj: z.string().default(""),
   })
   .refine((p) => p.inicio !== p.fin, { message: "inicio y fin no pueden ser iguales" });
+
+const EsquemaPaso = z.object({
+  tipo: z.enum(["cancion", "cortinilla", "locutor", "hora"]),
+  carpeta: z.string().trim().max(300).default(""),
+});
+
+const EsquemaReloj = z
+  .object({
+    id: z.string().trim().min(1).max(40),
+    nombre: z.string().trim().min(1, "falta el nombre del reloj").max(60),
+    secuencia: z.array(EsquemaPaso).min(1, "agrega al menos un paso").max(40, "máximo 40 pasos"),
+    identificacion: z.string().trim().max(300).default(""),
+    minutosTanda: z
+      .array(z.number().int().min(0, "minutos de 0 a 59").max(59, "minutos de 0 a 59"))
+      .max(12, "máximo 12 tandas por hora")
+      .transform((m) => [...new Set(m)].sort((a, b) => a - b))
+      .nullable()
+      .default(null),
+  })
+  .refine((r) => r.secuencia.some((p) => p.tipo === "cancion"), { message: "la secuencia necesita al menos una canción", path: ["secuencia"] });
 
 const EsquemaProgramacion = z.object({
   zonaHoraria: z.string().default("America/Mexico_City"),
@@ -47,7 +69,13 @@ const EsquemaProgramacion = z.object({
   /** El locutor da la hora e identifica la estación al empezar cada hora. */
   identificarCadaHora: z.boolean().default(true),
   programas: z.array(EsquemaPrograma).default([]),
+  /** Relojes de formato: la plantilla de cada hora. */
+  relojes: z.array(EsquemaReloj).default([]),
+  /** Reloj para la rotación general (horas sin programa). */
+  relojGeneral: z.string().default(""),
 }) satisfies z.ZodType<ProgramacionEditable>;
+
+export type Reloj = z.infer<typeof EsquemaReloj>;
 
 type Programa = z.infer<typeof EsquemaPrograma>;
 type Configuracion = z.infer<typeof EsquemaProgramacion>;
@@ -105,6 +133,16 @@ const normalizarRuta = (ruta: string) =>
     .replace(/[̀-ͯ]/g, "")
     .replace(/\\/g, "/")
     .replace(/^\/+|\/+$/g, "");
+
+/** Canciones de una subcarpeta de la música (o de cortinillas), o el archivo si `carpeta` es uno. */
+export function enCarpeta(canciones: readonly Cancion[], carpeta: string): Cancion[] {
+  const c = normalizarRuta(carpeta);
+  if (!c) return [...canciones];
+  return canciones.filter((x) => {
+    const ruta = normalizarRuta(x.id);
+    return ruta === c || ruta.startsWith(c + "/");
+  });
+}
 
 /** Canciones que caben en el programa: las de sus carpetas más las de sus artistas. Sin ninguno de los dos, toda la fonoteca. */
 function cancionesDe(p: Programa, todas: Cancion[]): Cancion[] {
@@ -222,10 +260,26 @@ function revisar(datos: unknown, todas: Cancion[]): { revision: RevisionPrograma
     if (nombres.has(clave)) errores.push(`Hay dos programas llamados "${p.nombre}"; ponles nombres distintos.`);
     nombres.add(clave);
   }
+  const ids = new Set<string>();
+  for (const r of config.relojes) {
+    if (ids.has(r.id)) errores.push(`Hay dos relojes con el mismo id "${r.id}".`);
+    ids.add(r.id);
+  }
+  for (const p of config.programas) {
+    if (p.reloj && !ids.has(p.reloj)) errores.push(`"${p.nombre}" usa un reloj que ya no existe; elige otro.`);
+  }
+  if (config.relojGeneral && !ids.has(config.relojGeneral)) errores.push("La rotación general usa un reloj que ya no existe; elige otro.");
   if (errores.length) return { revision: { ok: false, errores, avisos: [], canciones: [] } };
 
   const avisos = encimados(config.programas);
   if (todas.length) {
+    for (const r of config.relojes) {
+      for (const paso of r.secuencia) {
+        if (paso.tipo === "cancion" && paso.carpeta && !enCarpeta(todas, paso.carpeta).length) {
+          avisos.push(`Reloj "${r.nombre}": la carpeta "${paso.carpeta}" no tiene canciones; en ese paso se usará la música del programa.`);
+        }
+      }
+    }
     for (const p of config.programas) {
       for (const carpeta of p.carpetas) {
         if (!cancionesDe({ ...p, carpetas: [carpeta], artistas: [] }, todas).length) {
@@ -251,6 +305,8 @@ export interface ProgramaEnCurso {
   info: ProgramaInfo;
   /** Vacío si sus carpetas/artistas no tienen canciones: se usa la rotación general. */
   canciones: Cancion[];
+  /** Su reloj de formato, si tiene. */
+  reloj: Reloj | null;
 }
 
 const VACIA: Configuracion = EsquemaProgramacion.parse({});
@@ -380,7 +436,16 @@ export class Programador {
   enCurso(fecha: Date): ProgramaEnCurso | null {
     const m = this.momento(fecha);
     const p = this.#config.programas.find((x) => alAire(x, m));
-    return p ? { info: this.#info(p), canciones: this.#canciones.get(p) ?? [] } : null;
+    return p ? { info: this.#info(p), canciones: this.#canciones.get(p) ?? [], reloj: this.#reloj(p.reloj) } : null;
+  }
+
+  /** El reloj de la rotación general (horas sin programa), si hay. */
+  get relojGeneral(): Reloj | null {
+    return this.#reloj(this.#config.relojGeneral);
+  }
+
+  #reloj(id: string): Reloj | null {
+    return id ? (this.#config.relojes.find((r) => r.id === id) ?? null) : null;
   }
 
   /** Identifica qué música lleva el programa en curso, para saber si cambió al editar la programación. */

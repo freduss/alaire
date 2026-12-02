@@ -16,6 +16,7 @@ import { Buzon } from "./buzon.ts";
 import { config } from "./config.ts";
 import { Emision, type EstadoGuardado } from "./emision.ts";
 import { Eventos } from "./eventos.ts";
+import { Locuciones } from "./hora.ts";
 import { analisisManual, analizarMensaje, generarGuion, guionPlantilla, iaDisponible, nombreIa, probarIa, SinDecision, type DatosGuion } from "./locutor-ia.ts";
 import { Pauta, type PautaGuardada } from "./pauta.ts";
 import { Programador } from "./programacion.ts";
@@ -72,6 +73,9 @@ export class Cabina {
   readonly musica = new Biblioteca(config.carpetaMusica, "/musica");
   readonly jingles = new Biblioteca(config.carpetaJingles, "/jingles");
   readonly anuncios = new Biblioteca(config.carpetaAnuncios, "/anuncios");
+  /** Hora y temperatura pregrabadas: la carpeta y sus archivos reconocidos por nombre. */
+  readonly carpetaLocuciones = new Biblioteca(config.carpetaLocuciones, "/locuciones");
+  readonly locuciones = new Locuciones();
   readonly programador = new Programador(config.archivos.programacion);
   /** Las fechas de la bitácora van en la zona horaria de la programación. */
   readonly bitacora = new Bitacora(config.archivos.bitacora, () => this.programador.zonaHoraria);
@@ -83,6 +87,7 @@ export class Cabina {
   readonly eventos = new Eventos(() => this.emision.salir());
   readonly emision = new Emision({
     musica: this.musica,
+    cortinillas: this.jingles,
     programador: this.programador,
     mensajes: () => this.buzon.todos(),
     guion: (p) => this.escribirGuion(p),
@@ -93,7 +98,8 @@ export class Cabina {
       if (msg) void this.atencion.avisarQueSuena(msg, item);
     },
     alSonar: (item, plan) => this.#anotar(item, plan),
-    tanda: () => this.pauta.tanda(this.programador.momento(new Date()), this.bitacora.hoy()),
+    horaYClima: () => this.horaYClima(),
+    tanda: () => this.pauta.tanda(this.programador.momento(new Date()), this.bitacora.hoy(), this.emision.minutosTanda),
     // Se lee en cada uso: se puede cambiar desde Configuración.
     get minutosRepetirCancion() {
       return config.limites.minutosRepetirCancion;
@@ -117,7 +123,27 @@ export class Cabina {
   readonly #archivoCarpetas = new ArchivoJson<Partial<Record<TipoCarpeta, string>>>(config.archivos.carpetas);
   #carpetasElegidas: Partial<Record<TipoCarpeta, string>> = {};
 
+  /** Volumen parejo: url → dB a bajar, medido por el panel. Se guarda para no volver a medir. */
+  readonly #archivoNiveles = new ArchivoJson<Record<string, number>>(config.archivos.niveles);
+  #niveles: Record<string, number> = {};
+
+  niveles(): Record<string, number> {
+    return this.#niveles;
+  }
+
+  guardarNivel(url: unknown, db: unknown): boolean {
+    if (typeof url !== "string" || !url.startsWith("/") || url.length > 1000) return false;
+    if (typeof db !== "number" || !Number.isFinite(db) || db < -30 || db > 0) return false;
+    // Tope por si algo raro manda muchísimos: se olvidan los más viejos.
+    const claves = Object.keys(this.#niveles);
+    if (claves.length >= 20_000) delete this.#niveles[claves[0]!];
+    this.#niveles[url] = db;
+    this.#archivoNiveles.guardar(this.#niveles);
+    return true;
+  }
+
   async iniciar(): Promise<void> {
+    this.#niveles = (await this.#archivoNiveles.leer()) ?? {};
     // Primero la configuración: lo que sigue ya usa la zona, las claves y los límites del panel.
     await this.configuracion.cargar();
     await Promise.all([this.buzon.cargar(), this.pauta.cargar(), this.agenda.cargar(), this.#cargarCarpetas()]);
@@ -143,8 +169,18 @@ export class Cabina {
   }
 
   async #leerMusicaYProgramacion(): Promise<void> {
-    await Promise.all([this.musica.escanear(), this.jingles.escanear(), this.anuncios.escanear(), this.programador.cargar()]);
+    await Promise.all([this.musica.escanear(), this.jingles.escanear(), this.anuncios.escanear(), this.carpetaLocuciones.escanear(), this.programador.cargar()]);
+    this.locuciones.indexar(this.carpetaLocuciones.todas());
     this.programador.indexar(this.musica);
+  }
+
+  /** La hora y temperatura de este momento: locuciones grabadas y el texto, por si no hay y lo dice el locutor. */
+  horaYClima(): { partes: string[]; texto: string } {
+    const m = this.programador.momento(new Date());
+    // El clima viejo (sin conexión hace rato) no se dice.
+    const c = this.clima.actual;
+    const vigente = c && Date.now() - Date.parse(c.actualizado) < 45 * 60_000 ? c : null;
+    return this.locuciones.armar(m.hora, m.minutos % 60, vigente);
   }
 
   // ---------------------------------------------------------------- Eventos programados
@@ -240,11 +276,11 @@ export class Cabina {
   // ---------------------------------------------------------------- Carpetas (música, cortinillas y anuncios)
 
   #biblioteca(tipo: TipoCarpeta): Biblioteca {
-    return { musica: this.musica, jingles: this.jingles, anuncios: this.anuncios }[tipo];
+    return { musica: this.musica, jingles: this.jingles, anuncios: this.anuncios, locuciones: this.carpetaLocuciones }[tipo];
   }
 
   #carpetaEnv(tipo: TipoCarpeta): string | null {
-    return { musica: config.carpetaMusica, jingles: config.carpetaJingles, anuncios: config.carpetaAnuncios }[tipo];
+    return { musica: config.carpetaMusica, jingles: config.carpetaJingles, anuncios: config.carpetaAnuncios, locuciones: config.carpetaLocuciones }[tipo];
   }
 
   async #cargarCarpetas(): Promise<void> {
@@ -281,6 +317,7 @@ export class Cabina {
     b.usar(this.#carpetasElegidas[t] ?? this.#carpetaEnv(t));
     this.#archivoCarpetas.guardar(this.#carpetasElegidas);
     await b.escanear();
+    if (t === "locuciones") this.locuciones.indexar(b.todas());
     if (t === "musica") {
       // Lo que estaba en la fila de la carpeta anterior ya no existe.
       this.programador.indexar(this.musica);
@@ -323,7 +360,7 @@ export class Cabina {
     const anuncio = item.fuente === "anuncio";
     this.bitacora.registrar(
       {
-        tipo: anuncio ? "anuncio" : item.fuente === "evento" ? "evento" : "cancion",
+        tipo: anuncio ? "anuncio" : item.fuente === "evento" || item.fuente === "cortinilla" || item.fuente === "hora" ? item.fuente : "cancion",
         titulo: item.titulo,
         artista: item.artista,
         archivo: item.id,
@@ -398,6 +435,7 @@ export class Cabina {
       totalCanciones: this.musica.total,
       totalJingles: this.jingles.total,
       totalAnuncios: this.anuncios.total,
+      locuciones: this.locuciones.resumen(),
       moderacion: this.moderacion,
     };
   }

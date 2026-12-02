@@ -211,8 +211,9 @@ export class Pauta {
    * Si ya toca una tanda que no ha salido, devuelve sus anuncios (sin uid) en el orden en que van.
    * Devuelve [] si no toca tanda o si ninguna campaña va atrasada.
    */
-  tanda(m: Momento, fecha: string): Array<Omit<ItemCola, "uid">> {
-    const minutos = this.ajustes.minutosTanda;
+  tanda(m: Momento, fecha: string, minutosDelReloj?: number[]): Array<Omit<ItemCola, "uid">> {
+    // El reloj de formato del programa puede tener sus propios minutos de tanda.
+    const minutos = minutosDelReloj ?? this.ajustes.minutosTanda;
     if (!minutos.length) return [];
     // El último minuto de tanda de hoy que ya pasó.
     let ultimo = -1;

@@ -29,6 +29,7 @@
       <button data-vista="bitacora">Bitácora</button>
     </nav>
     <div class="chips" id="chips"></div>
+    <button id="btn-atajos" class="sec btn-config" title="Atajos de teclado (?)" aria-label="Atajos de teclado">⌨</button>
     <button id="btn-config" class="sec btn-config" title="Configuración" aria-label="Configuración">⚙</button>
     <button id="btn-aire" class="btn-aire">▶ Salir al aire</button>
   </header>
@@ -76,7 +77,7 @@
     <section class="panel panel-fonoteca" aria-labelledby="titulo-fonoteca">
       <h2 class="panel-titulo" id="titulo-fonoteca">Fonoteca</h2>
       <div class="panel-cuerpo">
-        <input id="buscar" type="search" placeholder="Buscar artista o canción…" aria-label="Buscar en la fonoteca">
+        <input id="buscar" type="search" placeholder="Buscar artista o canción…  ( / )" aria-label="Buscar en la fonoteca" aria-keyshortcuts="/">
         <ul id="resultados" class="lista compacta"></ul>
       </div>
     </section>
@@ -94,8 +95,8 @@
       </div>
       <div class="transporte">
         <button id="btn-play" class="tr" title="Salir al aire / reanudar" aria-label="Reproducir">▶</button>
-        <button id="btn-pausa" class="tr" title="Pausar / reanudar" aria-label="Pausar">⏸</button>
-        <button id="btn-saltar" class="tr" title="Siguiente (con locutor)" aria-label="Siguiente">⏭</button>
+        <button id="btn-pausa" class="tr" title="Pausar / reanudar (Ctrl+Espacio)" aria-label="Pausar" aria-keyshortcuts="Control+Space">⏸</button>
+        <button id="btn-saltar" class="tr" title="Siguiente, con locutor (Ctrl+→)" aria-label="Siguiente" aria-keyshortcuts="Control+ArrowRight">⏭</button>
         <button id="btn-stop" class="tr" title="Salir del aire" aria-label="Detener">⏹</button>
         <div class="vu" id="vu" title="Nivel de la música (empieza a medir al salir al aire)">
           <span>I</span><div class="vu-barra"><div id="vu-i"></div></div>
@@ -109,6 +110,7 @@
     <div class="columna-der">
       <section class="panel panel-cartuchos" aria-labelledby="titulo-cartuchos">
         <h2 class="panel-titulo" id="titulo-cartuchos">Cartuchos</h2>
+        <button id="btn-hora" class="cartucho cartucho-hora" title="Dice la hora y la temperatura encima de la música (tecla H; otra vez la corta)" aria-keyshortcuts="H"><kbd class="tecla">H</kbd><span class="nombre">🕐 Hora y temperatura</span><span class="dur"></span></button>
         <div id="cartuchos" class="cartuchos"></div>
       </section>
 
@@ -176,6 +178,17 @@
             </label>
             <label class="check"><input id="voz-sobre-intro" type="checkbox" checked> Hablar sobre el inicio de la siguiente canción</label>
             <label class="check"><input id="usar-jingle" type="checkbox"> Cortinilla antes de cada intervención</label>
+            <h3 class="subtitulo">Audio</h3>
+            <label>Transición entre canciones
+              <select id="cruce">
+                <option value="0">Sin mezcla (una termina y empieza la otra)</option>
+                <option value="3">Mezcla de 3 segundos</option>
+                <option value="5">Mezcla de 5 segundos</option>
+                <option value="8">Mezcla de 8 segundos</option>
+              </select>
+              <small class="tenue">Anuncios, eventos y cortinillas no se mezclan: suenan completos.</small>
+            </label>
+            <label class="check"><input id="volumen-parejo" type="checkbox"> Volumen parejo (baja las canciones más fuertes)</label>
             <label>Moderación de mensajes
               <select id="moderacion">
                 <option value="auto">Automática (la IA aprueba lo apto)</option>
@@ -258,6 +271,7 @@
               <button id="pe-artistas-agregar" class="sec">Agregar</button>
             </div>
           </div>
+          <label>Reloj de formato <select id="pe-reloj" class="selector-reloj"></select></label>
           <p id="pe-canciones" class="pe-canciones"></p>
           <div class="fila">
             <button id="pe-listo" class="sec">Listo</button>
@@ -275,11 +289,44 @@
           <h3>Ajustes generales</h3>
           <label>Zona horaria <input id="prog-zona" list="lista-zonas" placeholder="America/Mexico_City"></label>
           <label>Canciones antes de repetir artista <input id="prog-separacion" type="number" min="0" max="20" step="1"></label>
+          <label>Reloj para la rotación general (horas sin programa) <select id="prog-reloj-general" class="selector-reloj"></select></label>
           <label class="check"><input id="prog-hora" type="checkbox"> El locutor da la hora al empezar cada hora</label>
         </article>
       </section>
     </div>
+    <article class="tarjeta relojes-tarjeta">
+      <h3>Relojes de formato</h3>
+      <p class="tenue">La plantilla de cada hora: una secuencia que se repite (canciones del programa o de una carpeta, cortinillas y entradas del locutor), una identificación al empezar la hora y, si quieres, minutos de tanda propios. Cada programa elige su reloj arriba, en su ficha.</p>
+      <div class="relojes">
+        <div>
+          <ul id="relojes-lista" class="lista compacta"></ul>
+          <button id="reloj-nuevo" class="sec">+ Nuevo reloj</button>
+        </div>
+        <div id="reloj-editor" class="reloj-editor" hidden>
+          <label>Nombre <input id="rl-nombre" maxlength="60"></label>
+          <div class="campo">Secuencia (se repite toda la hora)
+            <ol id="rl-secuencia" class="rl-secuencia"></ol>
+            <div id="rl-agregar" class="fila">
+              <button type="button" class="mini sec" data-paso="cancion">+ Canción</button>
+              <button type="button" class="mini sec" data-paso="cortinilla">+ Cortinilla</button>
+              <button type="button" class="mini sec" data-paso="locutor">+ Locutor</button>
+              <button type="button" class="mini sec" data-paso="hora">+ Hora y temperatura</button>
+            </div>
+          </div>
+          <label>Identificación al empezar cada hora <input id="rl-identificacion" list="lista-cortinillas" placeholder="Vacío: sin identificación (o una cortinilla o carpeta de cortinillas)"></label>
+          <label class="check"><input id="rl-tandas-propias" type="checkbox"> Minutos de tanda propios (si no, los de la pauta comercial)</label>
+          <label id="rl-minutos-l" hidden>Minutos de cada hora con tanda <input id="rl-minutos" placeholder="20, 50"></label>
+          <p id="rl-resumen" class="tenue rl-resumen"></p>
+          <small class="tenue">Si la secuencia tiene pasos de «Locutor», el locutor habla ahí y no «cada N canciones» (los mensajes, peticiones y la hora siguen igual).</small>
+          <div class="fila">
+            <button type="button" id="rl-listo" class="sec">Listo</button>
+            <button type="button" id="rl-borrar" class="peligro">Borrar reloj</button>
+          </div>
+        </div>
+      </div>
+    </article>
     <datalist id="lista-carpetas"></datalist>
+    <datalist id="lista-cortinillas"></datalist>
     <datalist id="lista-artistas"></datalist>
     <datalist id="lista-zonas"></datalist>
   </main>
@@ -451,6 +498,7 @@
         <option value="anuncio">Anuncios</option>
         <option value="locutor">Locutor</option>
         <option value="evento">Eventos</option>
+        <option value="cortinilla">Cortinillas</option>
       </select>
       <input id="bit-buscar" type="search" placeholder="Buscar…">
       <button id="bit-recargar" class="sec" title="Volver a leer">↻</button>
@@ -576,6 +624,24 @@
     </div>
   </dialog>
 
+  <!-- Atajos de teclado (botón ⌨ o tecla ?) -->
+  <dialog id="dlg-atajos" class="dlg-carpeta dlg-atajos" aria-labelledby="dlg-atajos-titulo" closedby="any">
+    <h1 id="dlg-atajos-titulo">⌨ Atajos de teclado</h1>
+    <p class="tenue">Funcionan en la vista Cabina cuando no estás escribiendo en un campo.</p>
+    <table class="tabla-atajos">
+      <tbody>
+        <tr><td><kbd>1</kbd> … <kbd>9</kbd> <kbd>0</kbd></td><td>Toca los cartuchos 1 al 10 encima de la música (otra vez lo corta). También el teclado numérico.</td></tr>
+        <tr><td><kbd>H</kbd></td><td>Hora y temperatura encima de la música</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>Corta el cartucho o la hora que suenan</td></tr>
+        <tr><td><kbd>Ctrl</kbd> + <kbd>→</kbd></td><td>Pasa a lo siguiente de la lista (con locutor)</td></tr>
+        <tr><td><kbd>Ctrl</kbd> + <kbd>Espacio</kbd></td><td>Pausa o reanuda</td></tr>
+        <tr><td><kbd>/</kbd></td><td>Buscar en la fonoteca</td></tr>
+        <tr><td><kbd>?</kbd></td><td>Muestra esta ayuda</td></tr>
+      </tbody>
+    </table>
+    <form method="dialog" class="exp-botones"><button value="">Cerrar</button></form>
+  </dialog>
+
   <!-- Explorador para elegir la carpeta de música, cortinillas o anuncios -->
   <dialog id="dlg-carpeta" class="dlg-carpeta" aria-labelledby="dlg-carpeta-titulo" aria-describedby="dlg-carpeta-ayuda" closedby="any">
     <h1 id="dlg-carpeta-titulo">Elegir carpeta</h1>
@@ -594,7 +660,9 @@
     </form>
   </dialog>
 
-  <audio id="reproductor" preload="auto"></audio>
+  <!-- Dos reproductores de música que se turnan (crossfade); el activo lleva la clase "activo". -->
+  <audio id="reproductor" class="deck activo" preload="auto"></audio>
+  <audio id="reproductor-b" class="deck" preload="auto"></audio>
   <audio id="jingle" preload="auto"></audio>
   <audio id="cartucho" preload="auto"></audio>
   <script src="app.js" type="module"></script>
